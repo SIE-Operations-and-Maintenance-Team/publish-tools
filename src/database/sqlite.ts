@@ -107,6 +107,7 @@ async function ensureSchema(database: Database) {
         win_copy_retry_interval INTEGER DEFAULT 2,
         upload_retry_count INTEGER DEFAULT 99,
         upload_retry_interval INTEGER DEFAULT 3,
+        upload_incremental_enabled INTEGER DEFAULT 1,
         update_time TEXT
     )`);
 
@@ -202,6 +203,11 @@ async function ensureSchema(database: Database) {
     }
     if (!syncSettingsColumns.some((column) => column.name === "upload_retry_interval")) {
         await database.execute("ALTER TABLE t_settings ADD COLUMN upload_retry_interval INTEGER DEFAULT 3");
+    }
+
+    // t_settings 加差异上传开关（1 开：发布前比对远端文件，只传变更；0 关：每次全量覆盖）
+    if (!syncSettingsColumns.some((column) => column.name === "upload_incremental_enabled")) {
+        await database.execute("ALTER TABLE t_settings ADD COLUMN upload_incremental_enabled INTEGER DEFAULT 1");
     }
 
     // ========== 改列（服务重试列名由 stop_retry 统一为 retry，老库存在旧列则逐列重命名） ==========

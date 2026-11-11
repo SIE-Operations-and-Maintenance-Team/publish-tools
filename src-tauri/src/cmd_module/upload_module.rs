@@ -6,9 +6,12 @@
 //
 // 本模块提供 `sync_dir_to_server`：
 // 1. 一次调用传输整个目录（批量）；
-// 2. 上传前递归 `readdir` 一次性扫描远端目录，大小一致且远端修改时间不早于本地
-//    （2 秒容差）时跳过，只传真正变化的文件（差量）；
-// 3. 通过 `publish://upload-progress` 事件实时回报进度（100ms 节流）。
+// 2. 上传前只 `readdir` 「本地文件所在目录及其祖先」，大小一致且远端修改时间
+//    不早于本地（2 秒容差）时跳过，只传真正变化的文件（差量）。远端独有目录
+//    （多语言资源、logs、runtimes 等）与本次发布无关，逐个列举会按
+//    「远端目录数 × RTT」线性变慢，因此不扫；
+// 3. `force = true`（设置页关闭「差异上传」）时完全跳过远端比对，全量覆盖上传；
+// 4. 通过 `publish://upload-progress` 事件实时回报进度（100ms 节流）。
 
 use crate::cmd_module::ssh_pool;
 use ssh2::Sftp;
@@ -99,7 +102,7 @@ struct LocalUploadFile {
 /// * `password` - 用户密码
 /// * `server` - 服务器地址（host:port）
 /// * `tab_id` - 日志标识（可选）
-/// * `force` - 为 true 时忽略差量比对，全部重传
+/// * `force` - 为 true 时跳过差量比对（含远端扫描），全部重传
 ///
 /// # Returns
 /// * `Ok(UploadSyncResult)` 上传统计
@@ -211,14 +214,25 @@ fn exec_sync_dir_to_server(
                 .sftp()
                 .map_err(|e| format!("无法创建 SFTP 会话: {}", e))?;
 
-            // 2. 一次性扫描远端目录树，构建差量比对索引
-            //    逐文件 stat 会让每个文件各花两次往返（父目录 + 文件本身），
-            //    按目录 readdir 后只在内存里比对，往返次数降到「目录数」级别
+            // 2. 构建差量比对索引
+            //    只列举「本地存在的目录」：远端独有目录（多语言资源、logs、runtimes…）
+            //    与本次发布无关，逐个 readdir 会让比对按「远端目录数 × RTT」线性变慢。
+            //    force 模式不做比对，连这一次列举也省掉。
             let mut remote_files: HashMap<String, RemoteFileMeta> = HashMap::new();
             let mut known_dirs: HashSet<String> = HashSet::new();
             if sftp.stat(remote_root).map(|md| md.is_dir()).unwrap_or(false) {
                 known_dirs.insert(remote_key(remote_root));
-                scan_remote_tree(&sftp, remote_root, &mut remote_files, &mut known_dirs)?;
+                if !force {
+                    let (wanted_files, descend_dirs) = build_scan_scope(remote_root, &files);
+                    scan_remote_for_local(
+                        &sftp,
+                        remote_root,
+                        &wanted_files,
+                        &descend_dirs,
+                        &mut remote_files,
+                        &mut known_dirs,
+                    )?;
+                }
             }
 
             // 3. 补齐目录结构（含空目录），避免远端缺目录导致后续上传失败
@@ -301,13 +315,45 @@ fn remote_key(path: &Path) -> String {
     path.to_string_lossy().replace('\\', "/")
 }
 
-/// 递归扫描远端目录树，收集文件元数据与已存在的目录
+/// 构建按需扫描范围
 ///
-/// 每个目录只发一次 `readdir`；读取失败直接上报（调用方已确认根目录存在，
-/// 此时失败通常意味着权限或会话异常，不能静默当作「远端为空」）。
-fn scan_remote_tree(
+/// - `wanted_files`：本地文件对应的远端绝对路径键，只有这些文件的元数据需要取；
+/// - `descend_dirs`：本地文件父目录及其所有祖先目录的远端绝对路径键，
+///   只有这些目录需要 `readdir`（其余远端目录与本次发布无关）。
+fn build_scan_scope(
+    remote_root: &Path,
+    files: &[LocalUploadFile],
+) -> (HashSet<String>, HashSet<String>) {
+    let mut wanted_files: HashSet<String> = HashSet::with_capacity(files.len());
+    let mut descend_dirs: HashSet<String> = HashSet::new();
+    for file in files.iter() {
+        wanted_files.insert(remote_key(&remote_root.join(&file.relative_path)));
+        let mut parent = Path::new(&file.relative_path).parent();
+        while let Some(dir) = parent {
+            if dir.as_os_str().is_empty() {
+                break;
+            }
+            // 已加入过说明更上层的祖先也都已在集合里，无需继续上行
+            if !descend_dirs.insert(remote_key(&remote_root.join(dir))) {
+                break;
+            }
+            parent = dir.parent();
+        }
+    }
+    (wanted_files, descend_dirs)
+}
+
+/// 按需扫描远端目录树，收集差量比对所需的文件元数据与已存在的目录
+///
+/// 只递归 `descend_dirs` 命中的目录，只记录 `wanted_files` 命中的文件；
+/// 列举到的目录一律记入 `dirs`（后续建目录可免 stat）。
+/// 读取失败直接上报（调用方已确认根目录存在，此时失败通常意味着权限或会话异常，
+/// 不能静默当作「远端为空」）。
+fn scan_remote_for_local(
     sftp: &Sftp,
     dir: &Path,
+    wanted_files: &HashSet<String>,
+    descend_dirs: &HashSet<String>,
     files: &mut HashMap<String, RemoteFileMeta>,
     dirs: &mut HashSet<String>,
 ) -> Result<(), String> {
@@ -323,12 +369,15 @@ fn scan_remote_tree(
         if name == "." || name == ".." {
             continue;
         }
+        let key = remote_key(&path);
         if meta.is_dir() {
-            dirs.insert(remote_key(&path));
-            scan_remote_tree(sftp, &path, files, dirs)?;
-        } else {
+            dirs.insert(key.clone());
+            if descend_dirs.contains(&key) {
+                scan_remote_for_local(sftp, &path, wanted_files, descend_dirs, files, dirs)?;
+            }
+        } else if wanted_files.contains(&key) {
             files.insert(
-                remote_key(&path),
+                key,
                 RemoteFileMeta {
                     size: meta.size.unwrap_or(0),
                     mtime: meta.mtime,
@@ -428,4 +477,47 @@ fn upload_file(local_path: &Path, remote_path: &Path, sftp: &Sftp) -> Result<(),
             .map_err(|e| format!("上传文件[{}]失败：{}", remote_path.display(), e))?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn local_file(relative_path: &str) -> LocalUploadFile {
+        LocalUploadFile {
+            relative_path: relative_path.to_string(),
+            size: 1024,
+            mtime: 0,
+        }
+    }
+
+    #[test]
+    fn scan_scope_only_covers_local_files() {
+        let files = vec![
+            local_file("WebApiHost.dll"),
+            local_file("Resources/appsettings.json"),
+            local_file("Resources/Views/index.html"),
+        ];
+        let (wanted, descend) = build_scan_scope(Path::new("/opt/smom/webapihost"), &files);
+
+        // 只有本地文件的元数据需要取；远端独有的 logs、多语言资源目录不在范围内
+        assert_eq!(wanted.len(), 3);
+        assert!(wanted.contains("/opt/smom/webapihost/WebApiHost.dll"));
+        assert!(wanted.contains("/opt/smom/webapihost/Resources/appsettings.json"));
+        // 祖先目录去重后只剩 Resources 与 Resources/Views 两层
+        assert_eq!(descend.len(), 2);
+        assert!(descend.contains("/opt/smom/webapihost/Resources"));
+        assert!(descend.contains("/opt/smom/webapihost/Resources/Views"));
+    }
+
+    #[test]
+    fn scan_scope_collects_all_ancestors() {
+        let files = vec![local_file("a/b/c/deep.dll")];
+        let (_, descend) = build_scan_scope(Path::new("/opt/x"), &files);
+
+        assert_eq!(descend.len(), 3);
+        for dir in ["/opt/x/a", "/opt/x/a/b", "/opt/x/a/b/c"] {
+            assert!(descend.contains(dir), "缺少祖先目录 {dir}");
+        }
+    }
 }

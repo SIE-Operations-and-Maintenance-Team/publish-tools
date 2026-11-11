@@ -658,7 +658,7 @@ import {
 import { sendNotification } from '@tauri-apps/plugin-notification';
 import mittBus from "@/utils/mitt";
 import { useSettingsDb } from "@/database/settings/index";
-import { loadPublishSettings, getRetryArgs } from "@/utils/publishSettings";
+import { loadPublishSettings, getRetryArgs, isIncrementalUploadEnabled } from "@/utils/publishSettings";
 import { pullLatestCode, isPullLatestEnabled } from "@/utils/sourceControl";
 import { takePendingMcpAction } from "@/utils/mcpPending";
 import { usePublishRecordDb, PUBLISH_RESULT } from "@/database/publishRecord";
@@ -2803,7 +2803,7 @@ const doServerPublishInstance = async (
   }
   printInfoLog(`${logPrefix} 已关闭.`, "log-success");
 
-  /* 2.增量上传到服务器 */
+  /* 2.上传到服务器（差异上传/全量覆盖由设置页决定） */
   const currLogIndex = printInfoLog(`${logPrefix} 正在上传文件...`);
   const localPath = projectAssemblyOutPath.value + "/" + serverName;
   const remotePath = removeSlash(serverPathVal.path as string);
@@ -2829,10 +2829,18 @@ const doServerPublishInstance = async (
   }
   await checkCanContinueHome();
   const uploadStats = uploadResult.data;
-  printInfoLog(
-    `${logPrefix} 已上传 ${uploadStats.uploaded} 个文件（共 ${uploadStats.total} 个，跳过未变更 ${uploadStats.skipped} 个，传输 ${formatFileSize(uploadStats.bytes)}，比对耗时 ${formatElapsed(uploadStats.scanMs)}，传输耗时 ${formatElapsed(uploadStats.transferMs)}）.`,
-    "log-success"
-  );
+  // 全量模式没有比对环节，日志不再输出「跳过未变更 / 比对耗时」，避免误导
+  if (isIncrementalUploadEnabled()) {
+    printInfoLog(
+      `${logPrefix} 已上传 ${uploadStats.uploaded} 个文件（共 ${uploadStats.total} 个，跳过未变更 ${uploadStats.skipped} 个，传输 ${formatFileSize(uploadStats.bytes)}，比对耗时 ${formatElapsed(uploadStats.scanMs)}，传输耗时 ${formatElapsed(uploadStats.transferMs)}）.`,
+      "log-success"
+    );
+  } else {
+    printInfoLog(
+      `${logPrefix} 已全量上传 ${uploadStats.uploaded} 个文件（共 ${uploadStats.total} 个，传输 ${formatFileSize(uploadStats.bytes)}，传输耗时 ${formatElapsed(uploadStats.transferMs)}）.`,
+      "log-success"
+    );
+  }
 
   /* 3.启动服务 */
   printInfoLog(`${logPrefix} 正在启动.`);
@@ -2862,8 +2870,9 @@ const doServerPublishInstance = async (
 };
 
 /**
- * 增量上传本地目录到服务器（一次调用传输整个目录）
- * 未变更文件（大小一致且远端修改时间不早于本地）自动跳过
+ * 上传本地目录到服务器（一次调用传输整个目录）
+ * 差异上传开启时，未变更文件（大小一致且远端修改时间不早于本地）自动跳过；
+ * 关闭时全量覆盖上传，不做比对
  * @param args 上传参数（logIndex 用于在日志区实时回报进度）
  */
 const syncDirToServer = async (args: {
@@ -2882,7 +2891,8 @@ const syncDirToServer = async (args: {
     username: args.username,
     password: args.password,
     server: args.server,
-    force: false,
+    // 差异上传关闭时走全量覆盖：Rust 端跳过远端比对与扫描
+    force: !isIncrementalUploadEnabled(),
   };
   let unlisten: UnlistenFn | null = null;
   try {

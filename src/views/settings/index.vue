@@ -43,6 +43,13 @@
           <el-input-number v-model="form.winCopyRetryInterval" :min="1" :max="60" :step="1" />
         </el-form-item>
 
+        <!-- 上传方式 -->
+        <el-divider content-position="left">{{ $t('message.settings.uploadMode') }}</el-divider>
+        <el-form-item :label="$t('message.settings.uploadIncremental')">
+          <el-switch v-model="form.uploadIncrementalEnabled" :active-value="1" :inactive-value="0" />
+          <span class="settings-tip">{{ $t('message.settings.uploadIncrementalTip') }}</span>
+        </el-form-item>
+
         <!-- 上传重试 -->
         <el-divider content-position="left">{{ $t('message.settings.uploadRetry') }}</el-divider>
         <el-form-item :label="$t('message.settings.retryCount')">
