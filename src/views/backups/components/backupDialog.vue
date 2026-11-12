@@ -395,7 +395,7 @@
 import { nextTick, reactive, ref } from "vue";
 import type { FormInstance, FormRules } from "element-plus";
 import { ElMessage } from "element-plus";
-import { getDefaultSubObject } from "@/utils/other";
+import { getDefaultSubObject, formatBackupSkipMessage } from "@/utils/other";
 import { useBackupDb } from "@/database/backups/index";
 import { backupRemoteServer } from "@/utils/backupAppconfig";
 
@@ -505,9 +505,18 @@ const onSubmit = async () => {
     return;
   }
 
+  // 汇总远程不存在被跳过的文件，成功提示里一并展示
+  const skippedFiles = [
+    ...(backupWebApiHostResult.data || []),
+    ...(backupScheduleServerResult.data || []),
+    ...(backupWebClientResult.data || []),
+    ...(backupWpfClientResult.data || []),
+    ...(backupSpcMonitorResult.data || []),
+  ];
   let insertResult = await backupDb.insertBackup(state.ruleForm);
   if (insertResult.code === 0) {
-    ElMessage.success("备份成功！");
+    const skipMessage = formatBackupSkipMessage(skippedFiles);
+    ElMessage.success(skipMessage ? `备份成功！${skipMessage}` : "备份成功！");
     closeDialog(); // 关闭弹窗
     emit("refresh");
   } else {

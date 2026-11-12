@@ -640,6 +640,7 @@ import {
   getDefaultSubObject,
   displayOs,
   formatServiceLog,
+  formatSkippedFileLines,
 } from "@/utils/other";
 import { formatDate } from "@/utils/formatTime";
 import { cmdInvoke } from "@/utils/command";
@@ -1887,7 +1888,8 @@ const publishBeforeBackup = async (id: number) => {
       );
       return false;
     }
-    printInfoLog(`备份 ${webApiHostName.value} 成功.`, "log-success");
+    printInfoLog(backupWebApiHostResult.msg, "log-success");
+    printSkippedBackupFiles(backupWebApiHostResult.data);
   }
 
   // 备份[ScheduleServer]
@@ -1912,7 +1914,8 @@ const publishBeforeBackup = async (id: number) => {
       );
       return false;
     }
-    printInfoLog(`备份 ${scheduleServerName.value} 成功.`, "log-success");
+    printInfoLog(backupScheduleServerResult.msg, "log-success");
+    printSkippedBackupFiles(backupScheduleServerResult.data);
   }
 
   // 备份[WebClient]
@@ -1934,7 +1937,8 @@ const publishBeforeBackup = async (id: number) => {
       );
       return false;
     }
-    printInfoLog(`备份 ${webClientName.value} 成功.`, "log-success");
+    printInfoLog(backupWebClientResult.msg, "log-success");
+    printSkippedBackupFiles(backupWebClientResult.data);
   }
 
   // 备份[WpfClient]
@@ -1956,7 +1960,8 @@ const publishBeforeBackup = async (id: number) => {
       );
       return false;
     }
-    printInfoLog(`备份 ${wpfClientName.value} 成功.`, "log-success");
+    printInfoLog(backupWpfClientResult.msg, "log-success");
+    printSkippedBackupFiles(backupWpfClientResult.data);
   }
 
   // 备份[SpcMonitor]
@@ -1978,7 +1983,8 @@ const publishBeforeBackup = async (id: number) => {
       );
       return false;
     }
-    printInfoLog(`备份 ${spcMonitorName.value} 成功.`, "log-success");
+    printInfoLog(backupSpcMonitorResult.msg, "log-success");
+    printSkippedBackupFiles(backupSpcMonitorResult.data);
   }
 
   let insertResult = await backupDb.insertBackup(backupData);
@@ -4796,6 +4802,13 @@ const printInfoLog = (
     if (el) el.scrollTop = el.scrollHeight;
   });
   return logPrintInfo.value.length - 1;
+};
+
+// 打印备份跳过明细：远程不存在被跳过的文件逐个列出，便于核对具体文件
+const printSkippedBackupFiles = (skippedFiles: string[]) => {
+  formatSkippedFileLines(skippedFiles, "远程不存在").forEach((line) => {
+    printInfoLog(line, "log-warning");
+  });
 };
 
 // 更新上传进度

@@ -150,7 +150,7 @@ import { CircleClose, Refresh } from "@element-plus/icons-vue";
 import { Promotion, VideoPause, VideoPlay, Close } from "@element-plus/icons-vue";
 import { cmdInvoke } from "@/utils/command";
 import { loadPublishSettings, getRetryArgs } from "@/utils/publishSettings";
-import { removeSlash, displayEnvironment, displayOs, aesDecrypt, formatServiceLog } from "@/utils/other";
+import { removeSlash, displayEnvironment, displayOs, aesDecrypt, formatServiceLog, buildRemoteBackupCopyCommand, parseRemoteBackupCopyResult, formatSkippedFileLines } from "@/utils/other";
 
 const SvgIcon = defineAsyncComponent(() => import("@/components/svgIcon/index.vue"));
 const RemotePublishItem = defineAsyncComponent(
@@ -2061,6 +2061,8 @@ const remotePublishWpfBackup = async (
   const backupPath = getBackupPath(publishServer.publishPath, currentDate, backupBasePath);
   let cacheDir = `${removeSlash(publishServer.publishPath)}/cacheDir`;
   let uploadFileNumber = rPublishWpfBackupFilesCount(publishServer);
+  // 远程不存在而被跳过的文件
+  const skippedFiles = new Array<string>();
   for (let i = 0; i < publishServer.publishFiles.length; i++) {
     const pFile = publishServer.publishFiles[i];
 
@@ -2138,13 +2140,8 @@ const remotePublishWpfBackup = async (
     for (let bf = 0; bf < pFile.files.length; bf++) {
       const pPath = `${createDirPath}/${pFile.dirName}/${pFile.files[bf]}`;
       const bPath = `${backupPath}/${pFile.dirName}/${pFile.files[bf]}`;
-      let command;
-      if (osName === "Windows") {
-        command = `if exist "${pPath}" copy "${pPath}" "${bPath}"`;
-        command = command.replace(/\//g, "\\") + " /Y";
-      } else {
-        command = `[ -e "${pPath}" ] && cp "${pPath}" "${bPath}"`;
-      }
+      // 远程文件不存在时输出跳过标记，避免非零退出码被判为备份失败
+      const command = buildRemoteBackupCopyCommand(osName, pPath, bPath);
       const execRemoteCmdResult = await cmdInvoke("execute_remote_command", {
         username,
         password,
@@ -2156,6 +2153,13 @@ const remotePublishWpfBackup = async (
         execResult.msg = `服务 ${serverName} 备份失败：${execRemoteCmdResult.data}`;
         return execResult;
       }
+      const copyResult = parseRemoteBackupCopyResult(execRemoteCmdResult.data);
+      if (copyResult === "failed") {
+        execResult.code = 1;
+        execResult.msg = `服务 ${serverName} 备份失败：${pFile.files[bf]}`;
+        return execResult;
+      }
+      if (copyResult === "skipped") skippedFiles.push(pFile.files[bf]);
       uploadFileNumber.currNumber++;
       updateLogProgress(currLogIndex, uploadFileNumber.prefix || "", uploadFileNumber.currNumber, uploadFileNumber.totalNumber);
     }
@@ -2178,6 +2182,7 @@ const remotePublishWpfBackup = async (
   }
   execResult.msg = `服务 ${serverName} 备份成功！`;
   printInfoLog(execResult.msg, "log-success");
+  printSkippedBackupFiles(skippedFiles);
   printInfoLog("");
   return execResult;
 };
@@ -2195,6 +2200,8 @@ const remotePublishServerBackup = async (
     data: null,
   };
   printInfoLog(`正在备份 ${serverName} 服务.`);
+  // 远程不存在而被跳过的文件
+  const skippedFiles = new Array<string>();
   for (let i = 0; i < publishServers.length; i++) {
     const publishServer = publishServers[i];
     printInfoLog(`${publishServer.serverName}[${publishServer.serverIp}].`);
@@ -2235,15 +2242,10 @@ const remotePublishServerBackup = async (
       uploadFileNumber.totalNumber = serverConfig.publishFiles.length;
       for (let bk = 0; bk < serverConfig.publishFiles.length; bk++) {
         const backFile = serverConfig.publishFiles[bk];
-        let command;
         const pPath = `${removeSlash(serverConfig.publishPath)}/${backFile}`;
         const bPath = `${removeSlash(backupPath)}/${backFile}`;
-        if (osName === "Windows") {
-          command = `if exist "${pPath}" copy "${pPath}" "${bPath}"`;
-          command = command.replace(/\//g, "\\") + " /Y";
-        } else {
-          command = `[ -e "${pPath}" ] && cp "${pPath}" "${bPath}"`;
-        }
+        // 远程文件不存在时输出跳过标记，避免非零退出码被判为备份失败
+        const command = buildRemoteBackupCopyCommand(osName, pPath, bPath);
         const execRemoteCmdResult = await cmdInvoke("execute_remote_command", {
           username,
           password,
@@ -2255,6 +2257,13 @@ const remotePublishServerBackup = async (
           execResult.msg = `服务 ${serverName} 备份失败：${execRemoteCmdResult.data}`;
           return execResult;
         }
+        const copyResult = parseRemoteBackupCopyResult(execRemoteCmdResult.data);
+        if (copyResult === "failed") {
+          execResult.code = 1;
+          execResult.msg = `服务 ${serverName} 备份失败：${backFile}`;
+          return execResult;
+        }
+        if (copyResult === "skipped") skippedFiles.push(backFile);
         uploadFileNumber.currNumber++;
         updateLogProgress(currLogIndex, uploadFileNumber.prefix || "", uploadFileNumber.currNumber, uploadFileNumber.totalNumber);
       }
@@ -2263,6 +2272,7 @@ const remotePublishServerBackup = async (
 
   execResult.msg = `服务 ${serverName} 备份成功！`;
   printInfoLog(execResult.msg, "log-success");
+  printSkippedBackupFiles(skippedFiles);
   printInfoLog("");
   return execResult;
 };
@@ -2394,6 +2404,13 @@ const printInfoLog = (
     if (el) el.scrollTop = el.scrollHeight;
   });
   return logPrintInfo.value.length - 1;
+};
+
+// 打印备份跳过明细：远程不存在被跳过的文件逐个列出，便于核对具体文件
+const printSkippedBackupFiles = (skippedFiles: string[]) => {
+  formatSkippedFileLines(skippedFiles, "远程不存在").forEach((line) => {
+    printInfoLog(line, "log-warning");
+  });
 };
 
 // 更新上传进度
