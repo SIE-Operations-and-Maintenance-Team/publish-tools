@@ -4,6 +4,12 @@
 // 复用已有命令（exists / server_connection / execute_remote_command），
 // 不修改任何配置与服务器状态。
 import { cmdInvoke } from "@/utils/command";
+import {
+    findDuplicateWpfPublishPath,
+    findUnsupportedWpfArchTip,
+    getWpfArchClientPath,
+    getWpfPublishEntries,
+} from "@/utils/wpfClientArch";
 
 // 预检项级别
 export type PreflightLevel = "ok" | "warn" | "error";
@@ -96,6 +102,54 @@ export async function runPreflight(options: PreflightOptions): Promise<Preflight
             level: service.problem ? "error" : "ok",
             detail: service.problem || "配置完整",
         });
+    }
+
+    // WpfClient：多架构发布路径与产物目录检查
+    const wpfClientConfig = configItems.wpfClient;
+    if (wpfClientConfig?.clientPath) {
+        const wpfEntries = getWpfPublishEntries(wpfClientConfig);
+        // 同一服务器下多条路径不能写同一远端目录（zip 名固定，会互相覆盖）
+        const duplicateTip = findDuplicateWpfPublishPath(wpfEntries);
+        const archList: WpfArchType[] = [];
+        for (const entry of wpfEntries) {
+            if (!archList.includes(entry.arch)) archList.push(entry.arch);
+        }
+        items.push({
+            id: "config-WpfClient-path",
+            title: "WpfClient 发布路径",
+            level: duplicateTip ? "error" : "ok",
+            detail:
+                duplicateTip ||
+                `共 ${wpfEntries.length} 条发布路径（架构：${archList.join("、") || "未配置"}）`,
+        });
+        // 旧版框架走 .NET Framework，RuntimeIdentifier 无效，不能选 arm64
+        const unsupportedArchTip = findUnsupportedWpfArchTip(
+            wpfEntries,
+            configItems.isNewVersion
+        );
+        if (unsupportedArchTip) {
+            items.push({
+                id: "wpf-arch-unsupported",
+                title: "WpfClient 架构",
+                level: "error",
+                detail: unsupportedArchTip,
+            });
+        }
+        // 产物目录：一键发布会先编译，缺失只提示不阻断；手动发布/工作台需先编译
+        for (const arch of archList) {
+            const archClientPath = getWpfArchClientPath(wpfClientConfig.clientPath, arch);
+            const archExists = await cmdInvoke<boolean>("exists", { path: archClientPath });
+            const archLabel = arch === "x64" ? "" : `（${arch}）`;
+            items.push({
+                id: `wpf-arch-${arch}`,
+                title: `WpfClient 产物目录${archLabel}`,
+                level: archExists.code === 0 ? "ok" : "warn",
+                detail:
+                    archExists.code === 0
+                        ? archClientPath
+                        : `目录不存在：${archClientPath}（一键发布会先编译；手动发布/工作台发布前需先编译）`,
+            });
+        }
     }
 
     // 2. MSBuild 路径检查

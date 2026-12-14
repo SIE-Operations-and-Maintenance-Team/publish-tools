@@ -41,6 +41,8 @@ declare type PublishWpfType = {
 	serverPort: number | null;
 	serverAccount: string | null;
 	serverPwd: string | null;
+	// 客户端产物架构；旧发布文件缺该字段时按 x64 处理
+	arch?: WpfArchType;
 	publishPath: string;
 	publishFiles: WpfPublishDirType[];
 }

@@ -814,11 +814,6 @@ defineExpose({
   autoRestore: onRestore,
 });
 </script>
-<style lang="scss">
-.el-overlay .el-overlay-dialog .el-dialog .el-dialog__body {
-  padding: 0px !important;
-}
-</style>
 <style lang="scss" scoped>
 .restore-item-box {
   .publish-card-item {

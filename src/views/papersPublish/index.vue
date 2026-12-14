@@ -151,6 +151,7 @@ import { Promotion, VideoPause, VideoPlay, Close } from "@element-plus/icons-vue
 import { cmdInvoke } from "@/utils/command";
 import { loadPublishSettings, getRetryArgs } from "@/utils/publishSettings";
 import { removeSlash, displayEnvironment, displayOs, aesDecrypt, formatServiceLog, buildRemoteBackupCopyCommand, parseRemoteBackupCopyResult, formatSkippedFileLines } from "@/utils/other";
+import { getWpfArchModuleDir } from "@/utils/wpfClientArch";
 
 const SvgIcon = defineAsyncComponent(() => import("@/components/svgIcon/index.vue"));
 const RemotePublishItem = defineAsyncComponent(
@@ -396,7 +397,7 @@ const localServerPublish = async () => {
   ) {
     const publishWpfResult = await localPublishWpfServer(
       localPublishConfig.value.wpfClient,
-      "WpfClient",
+      getWpfArchModuleDir(localPublishConfig.value.wpfClient.arch),
       localPublishConfig.value.isNewVersion
     );
     if (!publishWpfResult) {
@@ -1212,12 +1213,12 @@ const remoteServerPublish = async () => {
       if (remotePublishConfig.value.isNewVersion) {
         publishWpfResult = await newRemotePublishWpfServer(
           wpfClientItem,
-          "WpfClient"
+          getWpfArchModuleDir(wpfClientItem.arch)
         );
       } else {
         publishWpfResult = await remotePublishWpfServer(
           wpfClientItem,
-          "WpfClient"
+          getWpfArchModuleDir(wpfClientItem.arch)
         );
       }
       if (!publishWpfResult) {
@@ -1982,7 +1983,7 @@ const remotePublishBeforeBackup = async () => {
       const backupResult = await remotePublishWpfBackup(
         wpfClientItem,
         currentDate,
-        "WpfClient",
+        `WpfClient[${wpfClientItem.arch || "x64"}]`,
         remotePublishConfig.value.isNewVersion,
         publishConfig.backupBasePath
       );

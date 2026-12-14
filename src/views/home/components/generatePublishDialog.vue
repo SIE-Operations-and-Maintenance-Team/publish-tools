@@ -163,9 +163,13 @@
                 <legend class="form-server-legend">{{ wpfClientName }}</legend>
                 <el-select class="mb10 mr10" placeholder="请选择发布服务器" size="default"
                   v-model="publishLocalServer.wpfClient.serverId">
-                  <el-option v-for="wpfServer in state.ruleForm.configItems.wpfClient.serverArr"
+                  <el-option v-for="wpfServer in wpfLocalServers"
                     :key="wpfServer.id" :label="wpfServer.name"
                     :value="wpfServer.id" />
+                </el-select>
+                <el-select class="mb10 mr10" placeholder="请选择类型" size="default"
+                  v-model="publishLocalServer.wpfClient.arch">
+                  <el-option v-for="arch in wpfLocalArchOptions" :key="arch" :label="arch" :value="arch" />
                 </el-select>
                 <template v-if="publishLocalServer.wpfClient.serverId">
                   <el-col :span="24">
@@ -177,9 +181,7 @@
                       <template #prepend>生成目录</template>
                     </el-input>
                     <el-input placeholder="请输入发布路径" maxlength="200"
-                      :value="state.ruleForm.configItems.wpfClient.serverArr.find(
-                        (s: SelectServerType) => s.id === publishLocalServer.wpfClient.serverId
-                      )?.serverPathArr?.[0]?.value?.[0]?.path || ''" :readonly="true">
+                      :value="wpfLocalEntry?.path || ''" :readonly="true">
                       <template #prepend>发布路径</template>
                     </el-input>
                   </el-col>
@@ -206,7 +208,7 @@
 </template>
 
 <script setup lang="ts" name="appconfigDialog">
-import { nextTick, reactive, ref, watch } from "vue";
+import { computed, nextTick, reactive, ref, watch } from "vue";
 import type { FormInstance, FormRules } from "element-plus";
 import { ElMessage } from "element-plus";
 import { path } from "@tauri-apps/api";
@@ -221,6 +223,12 @@ import { formatDate } from "@/utils/formatTime";
 import { outPublishContents } from "@/utils/outPublishInfo";
 import { getDefaultSubObject, removeSlash, displayEnvironment } from "@/utils/other";
 import { getTfsDllFiles, getGitDllFiles, getReadAllDlls } from "@/utils/backupAppconfig";
+import {
+  getWpfArchClientPath,
+  getWpfArchModuleDir,
+  getWpfPublishEntries,
+  getWpfUsedArchs,
+} from "@/utils/wpfClientArch";
 
 // 定义子组件向父组件传值/事件
 const emit = defineEmits(["refresh", "exec-application-assembly", "exec-done"]);
@@ -254,6 +262,7 @@ const publishLocalServer = ref({
   },
   wpfClient: {
     serverId: 0 as number | null,
+    arch: "x64" as WpfArchType,
     // activeIndex: 0,
   },
   scheduleServer: {
@@ -267,6 +276,34 @@ const publishLocalServer = ref({
 });
 const resetApplicationAssembly = ref<boolean>(true);
 const scheduleServerItems = ref<ServerOptionType[]>();
+
+// WpfClient 本机发布可选项：服务器 × 架构
+const wpfLocalEntries = computed(() =>
+  getWpfPublishEntries(state.ruleForm.configItems.wpfClient)
+);
+// 服务器下拉（同一服务器只出现一次）
+const wpfLocalServers = computed(() => {
+  const list: { id: number; name: string }[] = [];
+  for (const entry of wpfLocalEntries.value) {
+    if (list.some((item) => item.id === entry.serverId)) continue;
+    list.push({ id: entry.serverId, name: entry.serverName });
+  }
+  return list;
+});
+// 选中服务器的可选架构
+const wpfLocalArchOptions = computed(() =>
+  wpfLocalEntries.value
+    .filter((entry) => entry.serverId === publishLocalServer.value.wpfClient.serverId)
+    .map((entry) => entry.arch)
+);
+// 当前选中的条目（决定发布路径与本地产物目录）
+const wpfLocalEntry = computed(() =>
+  wpfLocalEntries.value.find(
+    (entry) =>
+      entry.serverId === publishLocalServer.value.wpfClient.serverId &&
+      entry.arch === publishLocalServer.value.wpfClient.arch
+  )
+);
 const state = reactive<FormDialogType<RowAppconfigType>>({
   ruleForm: {
     id: null,
@@ -567,6 +604,9 @@ const initPublishLocalServer = () => {
     if (!state.ruleForm.configItems.wpfClient.serverArr[0].id) return;
     publishLocalServer.value.wpfClient.serverId =
       state.ruleForm.configItems.wpfClient.serverArr[0].id;
+    // 默认选中该服务器的第一个架构建条目
+    publishLocalServer.value.wpfClient.arch =
+      wpfLocalArchOptions.value[0] || "x64";
   }
 
   if (
@@ -687,13 +727,17 @@ const generateLocalPublish = async () => {
     zipFilePaths.push(outPath);
   }
 
-  // 复制[WpfClient]服务文件到临时目录
+  // 复制[WpfClient]服务文件到临时目录（本机发布只复制所选条目的架构）
   if (state.ruleForm.configItems.wpfClient.clientPath) {
-    const outPath = `${rPublishDir}/WpfClient`;
+    const localWpfArch = wpfLocalEntry.value?.arch || "x64";
+    const outPath = `${rPublishDir}/${getWpfArchModuleDir(localWpfArch)}`;
     await createDir(outPath);
     isSuccess = await copyWpfAssemblyFile(
       outPath,
-      state.ruleForm.configItems.wpfClient.clientPath,
+      getWpfArchClientPath(
+        state.ruleForm.configItems.wpfClient.clientPath,
+        localWpfArch
+      ),
       String(state.ruleForm.configItems.wpfClient.generateDirJson)
     );
     zipFilePaths.push(outPath);
@@ -890,19 +934,20 @@ const generateLocalPublish = async () => {
       localPublishConfig.wpfClient.serverPwd = await aesEncrypt(wpfServerInfo.pwd);
       */
     }
-    const selectedWpfServer = state.ruleForm.configItems.wpfClient.serverArr.find(
-      (item: SelectServerType) => item.id === publishLocalServer.value.wpfClient.serverId
-    );
-    localPublishConfig.wpfClient.publishPath =
-      selectedWpfServer?.serverPathArr?.[0]?.value?.[0]?.path || "";
+    const selectedWpfEntry = wpfLocalEntry.value;
+    localPublishConfig.wpfClient.arch = selectedWpfEntry?.arch || "x64";
+    localPublishConfig.wpfClient.publishPath = selectedWpfEntry?.path || "";
     localPublishConfig.wpfClient.publishFiles = [];
     if (state.ruleForm.configItems.wpfClient.generateDirJson) {
       let generateDirArr = JSON.parse(
         state.ruleForm.configItems.wpfClient.generateDirJson
       );
+      const wpfModuleDir = getWpfArchModuleDir(localPublishConfig.wpfClient.arch);
       for (let i = 0; i < generateDirArr.length; i++) {
         const generateDir = generateDirArr[i];
-        const wpfFiles = await getReadAllDlls(`${rPublishDir}/WpfClient/${generateDir}`);
+        const wpfFiles = await getReadAllDlls(
+          `${rPublishDir}/${wpfModuleDir}/${generateDir}`
+        );
         let pFiles = new Array<string>();
         for (let k = 0; k < wpfFiles.length; k++) {
           const wpfFilesFile = wpfFiles[k];
@@ -1039,16 +1084,25 @@ const generateRemotePublish = async () => {
     zipFilePaths.push(outPath);
   }
 
-  // 复制[WpfClient]服务文件到临时目录
+  // 复制[WpfClient]服务文件到临时目录（按架构分目录：WpfClient / WpfClient-arm64）
   if (state.ruleForm.configItems.wpfClient.clientPath) {
-    const outPath = `${rPublishDir}/WpfClient`;
-    await createDir(outPath);
-    isSuccess = await copyWpfAssemblyFile(
-      outPath,
-      state.ruleForm.configItems.wpfClient.clientPath,
-      String(state.ruleForm.configItems.wpfClient.generateDirJson)
-    );
-    zipFilePaths.push(outPath);
+    let wpfArchs = getWpfUsedArchs(state.ruleForm.configItems.wpfClient);
+    if (wpfArchs.length < 1) wpfArchs = ["x64"];
+    for (let i = 0; i < wpfArchs.length; i++) {
+      const arch = wpfArchs[i];
+      const outPath = `${rPublishDir}/${getWpfArchModuleDir(arch)}`;
+      await createDir(outPath);
+      const copyResult = await copyWpfAssemblyFile(
+        outPath,
+        getWpfArchClientPath(
+          state.ruleForm.configItems.wpfClient.clientPath,
+          arch
+        ),
+        String(state.ruleForm.configItems.wpfClient.generateDirJson)
+      );
+      if (!copyResult) isSuccess = false;
+      zipFilePaths.push(outPath);
+    }
   }
   if (!isSuccess) return false;
 
@@ -1227,63 +1281,50 @@ const generateRemotePublish = async () => {
   remotePublishConfig.wpfClient = [] as PublishWpfType[];
   if (state.ruleForm.configItems.wpfClient.clientPath) {
     const wpfClientItem = state.ruleForm.configItems.wpfClient;
+    // 服务器 × 发布路径（含旧单服务器配置的归一化）
+    const wpfEntries = getWpfPublishEntries(wpfClientItem);
 
-    // 存量兼容：旧单服务器配置归一化（未经过 appconfigDialog 的旧数据）
-    if (
-      (!wpfClientItem.serverArr || wpfClientItem.serverArr.length < 1) &&
-      wpfClientItem.serverId
-    ) {
-      wpfClientItem.serverIds = [wpfClientItem.serverId];
-      wpfClientItem.serverArr = [
-        {
-          id: wpfClientItem.serverId,
-          name: wpfClientItem.serverName,
-          serverPathArr: [
-            {
-              label: "",
-              value: [{ identity: "", path: wpfClientItem.serverPath || "" }],
-            },
-          ],
-        },
-      ];
-    }
-    const wpfServerArr = wpfClientItem.serverArr || [];
-
-    // 构造 publishFiles（各服务器相同）
-    const wpfPublishFiles: WpfPublishDirType[] = [];
-    if (state.ruleForm.configItems.wpfClient.generateDirJson) {
-      let generateDirArr = JSON.parse(
-        state.ruleForm.configItems.wpfClient.generateDirJson
-      );
-      for (let i = 0; i < generateDirArr.length; i++) {
-        const generateDir = generateDirArr[i];
-        const wpfFiles = await getReadAllDlls(`${rPublishDir}/WpfClient/${generateDir}`);
-        let pFiles = new Array<string>();
-        for (let k = 0; k < wpfFiles.length; k++) {
-          const wpfFilesFile = wpfFiles[k];
-          if (!wpfFilesFile) continue;
-          const pathFile = removeSlash(wpfFilesFile);
-          pFiles.push(pathFile.substring(pathFile.lastIndexOf("/") + 1));
+    // 按架构构造 publishFiles：同一架构的多个条目共用一份清单
+    const wpfFilesByArch = new Map<WpfArchType, WpfPublishDirType[]>();
+    for (let i = 0; i < wpfEntries.length; i++) {
+      const entry = wpfEntries[i];
+      if (wpfFilesByArch.has(entry.arch)) continue;
+      const publishFiles: WpfPublishDirType[] = [];
+      if (wpfClientItem.generateDirJson) {
+        const generateDirArr = JSON.parse(wpfClientItem.generateDirJson);
+        for (let j = 0; j < generateDirArr.length; j++) {
+          const generateDir = generateDirArr[j];
+          const wpfFiles = await getReadAllDlls(
+            `${rPublishDir}/${entry.moduleDir}/${generateDir}`
+          );
+          let pFiles = new Array<string>();
+          for (let k = 0; k < wpfFiles.length; k++) {
+            const wpfFilesFile = wpfFiles[k];
+            if (!wpfFilesFile) continue;
+            const pathFile = removeSlash(wpfFilesFile);
+            pFiles.push(pathFile.substring(pathFile.lastIndexOf("/") + 1));
+          }
+          publishFiles.push({ dirName: generateDir, files: pFiles });
         }
-        wpfPublishFiles.push({ dirName: generateDir, files: pFiles });
       }
+      wpfFilesByArch.set(entry.arch, publishFiles);
     }
-    // 遍历服务器构造 PublishWpfType[]
-    for (let i = 0; i < wpfServerArr.length; i++) {
-      const wpfServer = wpfServerArr[i];
-      if (!wpfServer.id) continue;
-      const wpfServerInfo = await getServerDetail(wpfServer.id);
-      const publishPath = wpfServer.serverPathArr?.[0]?.value?.[0]?.path;
-      if (!publishPath) continue;
+
+    // 每个发布条目构造一个 PublishWpfType
+    for (let i = 0; i < wpfEntries.length; i++) {
+      const entry = wpfEntries[i];
+      if (!entry.path) continue;
+      const wpfServerInfo = await getServerDetail(entry.serverId);
       remotePublishConfig.wpfClient.push({
-        serverName: wpfServerInfo?.name || wpfServer.name || "",
+        serverName: wpfServerInfo?.name || entry.serverName || "",
         serverOs: wpfServerInfo?.os ?? null,
         serverIp: wpfServerInfo?.ip ?? null,
         serverPort: wpfServerInfo?.port ?? null,
         serverAccount: wpfServerInfo?.account ?? null,
         serverPwd: wpfServerInfo ? await aesEncrypt(wpfServerInfo.pwd) : null,
-        publishPath,
-        publishFiles: wpfPublishFiles,
+        arch: entry.arch,
+        publishPath: entry.path,
+        publishFiles: wpfFilesByArch.get(entry.arch) || [],
       });
     }
   }
@@ -1624,11 +1665,6 @@ defineExpose({
   openDialog,
 });
 </script>
-<style lang="scss">
-.el-overlay .el-overlay-dialog .el-dialog .el-dialog__body {
-  padding: 0px !important;
-}
-</style>
 <style lang="scss" scoped>
 .form-item-env {
   width: 100%;

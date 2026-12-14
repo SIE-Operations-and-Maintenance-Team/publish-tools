@@ -13,6 +13,7 @@ import {
 import { useTfsDb } from "@/database/teamFoundationServer/index";
 import { useGitDb } from "@/database/git/index";
 import { getDllFilesByChangedItems, getTfsChangedPath } from "@/utils/outPublishInfo";
+import { getWpfPublishEntries } from "@/utils/wpfClientArch";
 
 // 查询Tfs信息
 const getTfsDetail = async (id: number) => {
@@ -479,128 +480,123 @@ const getWpfClientConfigType = async (
   if (!serverConfigItem.generateDirJson || !serverConfigItem.clientPath)
     return null;
 
-  var backFiles = new Array();
+  // 按架构收集需要备份的文件清单（文件名与远端 zip 内文件对应）
   const generateDirs = JSON.parse(serverConfigItem.generateDirJson) as string[];
-  for (let i = 0; i < generateDirs.length; i++) {
-    const generateDir = generateDirs[i];
-    const cPath =
-      removeSlash(serverConfigItem.clientPath) + "/" + removeSlash(generateDir);
-    if (appconfigData.dllMode == "TFS") {
-      if (!appconfigData.dllModeValue) {
-        console.error("未配置TFS获取程序集的相关信息，请检查.");
-        return null;
-      }
-      const selectTfsItem = JSON.parse(
-        appconfigData.dllModeValue
-      ) as SelectTfsType;
-      const dllFiles = await getTfsDllFiles(selectTfsItem);
-      var cBackFile = {} as any;
-      cBackFile[generateDir] = [];
-      if (dllFiles && dllFiles.length > 0) {
-        let allDllFiles = await getReadAllDlls(cPath);
-        for (let m = 0; m < allDllFiles.length; m++) {
-          const dllFile = allDllFiles[m];
-          const tfsDllFile = dllFiles.find((x) => x === dllFile);
-          if (tfsDllFile) {
-            cBackFile[generateDir].push(dllFile);
-          }
+  const collectBackFiles = async (clientPath: string) => {
+    const backFiles = new Array();
+    for (let i = 0; i < generateDirs.length; i++) {
+      const generateDir = generateDirs[i];
+      const cPath = removeSlash(clientPath) + "/" + removeSlash(generateDir);
+      if (appconfigData.dllMode == "TFS") {
+        if (!appconfigData.dllModeValue) {
+          console.error("未配置TFS获取程序集的相关信息，请检查.");
+          return null;
         }
-      }
-      backFiles.push(cBackFile);
-    } else if (appconfigData.dllMode == "Git") {
-      if (!appconfigData.dllModeValue) {
-        console.error("未配置Git获取程序集的相关信息，请检查.");
-        return null;
-      }
-      const selectGitItem = JSON.parse(
-        appconfigData.dllModeValue
-      ) as SelectGitType;
-      const dllFiles = await getGitDllFiles(selectGitItem);
-      var cBackFile = {} as any;
-      cBackFile[generateDir] = [];
-      if (dllFiles && dllFiles.length > 0) {
-        let allDllFiles = await getReadAllDlls(cPath);
-        for (let m = 0; m < allDllFiles.length; m++) {
-          const dllFile = allDllFiles[m];
-          const gitDllFile = dllFiles.find((x) => x === dllFile);
-          if (gitDllFile) {
-            cBackFile[generateDir].push(dllFile);
-          }
-        }
-      }
-      backFiles.push(cBackFile);
-    } else if (appconfigData.dllMode == "DLL名称") {
-      const dllNameBackFiles = await getDllNameBackFiles(cPath, appconfigData);
-      if (!dllNameBackFiles) return null;
-      var cBackFile = {} as any;
-      cBackFile[generateDir] = dllNameBackFiles;
-      backFiles.push(cBackFile);
-    } else {
-      let dllModeDateRange = getDllModeDateRange(
-        appconfigData.dllMode,
-        appconfigData.dllModeValue
-      );
-      if (dllModeDateRange.length < 1) {
+        const selectTfsItem = JSON.parse(
+          appconfigData.dllModeValue
+        ) as SelectTfsType;
+        const dllFiles = await getTfsDllFiles(selectTfsItem);
         var cBackFile = {} as any;
         cBackFile[generateDir] = [];
-        let allDllFiles = await getReadAllDlls(cPath);
-        cBackFile[generateDir].push(...allDllFiles);
+        if (dllFiles && dllFiles.length > 0) {
+          let allDllFiles = await getReadAllDlls(cPath);
+          for (let m = 0; m < allDllFiles.length; m++) {
+            const dllFile = allDllFiles[m];
+            const tfsDllFile = dllFiles.find((x) => x === dllFile);
+            if (tfsDllFile) {
+              cBackFile[generateDir].push(dllFile);
+            }
+          }
+        }
+        backFiles.push(cBackFile);
+      } else if (appconfigData.dllMode == "Git") {
+        if (!appconfigData.dllModeValue) {
+          console.error("未配置Git获取程序集的相关信息，请检查.");
+          return null;
+        }
+        const selectGitItem = JSON.parse(
+          appconfigData.dllModeValue
+        ) as SelectGitType;
+        const dllFiles = await getGitDllFiles(selectGitItem);
+        var cBackFile = {} as any;
+        cBackFile[generateDir] = [];
+        if (dllFiles && dllFiles.length > 0) {
+          let allDllFiles = await getReadAllDlls(cPath);
+          for (let m = 0; m < allDllFiles.length; m++) {
+            const dllFile = allDllFiles[m];
+            const gitDllFile = dllFiles.find((x) => x === dllFile);
+            if (gitDllFile) {
+              cBackFile[generateDir].push(dllFile);
+            }
+          }
+        }
+        backFiles.push(cBackFile);
+      } else if (appconfigData.dllMode == "DLL名称") {
+        const dllNameBackFiles = await getDllNameBackFiles(cPath, appconfigData);
+        if (!dllNameBackFiles) return null;
+        var cBackFile = {} as any;
+        cBackFile[generateDir] = dllNameBackFiles;
         backFiles.push(cBackFile);
       } else {
-        const readDllDateResult = await cmdInvoke("read_dlls_in_date_range", {
-          dir: cPath,
-          startDate: dllModeDateRange[0],
-          endDate: dllModeDateRange[1],
-        });
-        if (readDllDateResult.code === 0 && readDllDateResult.data) {
+        let dllModeDateRange = getDllModeDateRange(
+          appconfigData.dllMode,
+          appconfigData.dllModeValue
+        );
+        if (dllModeDateRange.length < 1) {
           var cBackFile = {} as any;
           cBackFile[generateDir] = [];
-          cBackFile[generateDir].push(...readDllDateResult.data);
+          let allDllFiles = await getReadAllDlls(cPath);
+          cBackFile[generateDir].push(...allDllFiles);
           backFiles.push(cBackFile);
+        } else {
+          const readDllDateResult = await cmdInvoke("read_dlls_in_date_range", {
+            dir: cPath,
+            startDate: dllModeDateRange[0],
+            endDate: dllModeDateRange[1],
+          });
+          if (readDllDateResult.code === 0 && readDllDateResult.data) {
+            var cBackFile = {} as any;
+            cBackFile[generateDir] = [];
+            cBackFile[generateDir].push(...readDllDateResult.data);
+            backFiles.push(cBackFile);
+          }
+        }
+      }
+      // 统一裁成文件名，与远端 zip 内的文件口径一致
+      for (let m = 0; m < backFiles.length; m++) {
+        const backFile = backFiles[m];
+        for (let bfDir in backFile) {
+          for (let bf = 0; bf < backFile[bfDir].length; bf++) {
+            const dllFilePath = removeSlash(backFile[bfDir][bf]);
+            backFile[bfDir][bf] = dllFilePath.substring(
+              dllFilePath.lastIndexOf("/") + 1
+            );
+          }
         }
       }
     }
-    for (let m = 0; m < backFiles.length; m++) {
-      const backFile = backFiles[m];
-      for (let bfDir in backFile) {
-        for (let bf = 0; bf < backFile[bfDir].length; bf++) {
-          const dllFilePath = removeSlash(backFile[bfDir][bf]);
-          backFile[bfDir][bf] = dllFilePath.substring(
-            dllFilePath.lastIndexOf("/") + 1
-          );
-        }
-      }
-    }
+    return backFiles;
+  };
+
+  // 待备份条目：服务器 × 发布路径（含旧单服务器配置归一化）
+  const wpfEntries = getWpfPublishEntries(serverConfigItem);
+  if (wpfEntries.length < 1) return null;
+
+  // 每个架构的备份文件清单只收集一次
+  const backFilesByArch = new Map<WpfArchType, any[]>();
+  for (let i = 0; i < wpfEntries.length; i++) {
+    const entry = wpfEntries[i];
+    if (backFilesByArch.has(entry.arch)) continue;
+    const files = await collectBackFiles(entry.clientPath);
+    if (!files) return null;
+    backFilesByArch.set(entry.arch, files);
   }
 
-  // 发布路径
-  // 存量兼容：旧单服务器配置归一化（未经过 appconfigDialog 的旧数据）
-  if (
-    (!serverConfigItem.serverArr || serverConfigItem.serverArr.length < 1) &&
-    serverConfigItem.serverId
-  ) {
-    serverConfigItem.serverIds = [serverConfigItem.serverId];
-    serverConfigItem.serverArr = [
-      {
-        id: serverConfigItem.serverId,
-        name: serverConfigItem.serverName,
-        serverPathArr: [
-          {
-            label: "",
-            value: [{ identity: "", path: serverConfigItem.serverPath || "" }],
-          },
-        ],
-      },
-    ];
-  }
-  const serverArr = serverConfigItem.serverArr || [];
-  if (serverArr.length < 1) return null;
-
-  for (let i = 0; i < serverArr.length; i++) {
-    const wpfServer = serverArr[i];
-    const publishPath = removeSlash(
-      wpfServer.serverPathArr?.[0]?.value?.[0]?.path || ""
-    );
+  // 同一服务器的多条路径合并到同一个备份服务器项下
+  const serverMap = new Map<number, BackupServerType>();
+  for (let i = 0; i < wpfEntries.length; i++) {
+    const entry = wpfEntries[i];
+    const publishPath = removeSlash(entry.path);
     if (!publishPath) continue;
     const bkLastIndex = publishPath.lastIndexOf("/");
     const backupPrefixPath = publishPath.substring(0, bkLastIndex);
@@ -614,19 +610,25 @@ const getWpfClientConfigType = async (
         bkLastIndex + 1
       )}`;
     }
-    backupServer.push({
-      serverId: Number(wpfServer.id),
-      serverName: String(wpfServer.name),
-      backupPaths: [
-        {
-          identity: "WpfClient",
-          publishPath,
-          backupPath: backupPathWpf,
-          backFiles,
-        },
-      ],
+    let serverItem = serverMap.get(entry.serverId);
+    if (!serverItem) {
+      serverItem = {
+        serverId: entry.serverId,
+        serverName: entry.serverName,
+        backupPaths: [],
+      };
+      serverMap.set(entry.serverId, serverItem);
+    }
+    serverItem.backupPaths.push({
+      // identity 同时被还原流程当作 Windows 服务名传入 sc 命令，wpf 无服务概念，
+      // 保持与改造前一致的 "WpfClient"，架构信息由 publishPath 区分
+      identity: "WpfClient",
+      publishPath,
+      backupPath: backupPathWpf,
+      backFiles: backFilesByArch.get(entry.arch) || [],
     });
   }
+  for (const serverItem of serverMap.values()) backupServer.push(serverItem);
   return backupServer;
 };
 

@@ -266,10 +266,6 @@ defineExpose({
 });
 </script>
 <style lang="scss">
-.el-overlay .el-overlay-dialog .el-dialog .el-dialog__body {
-  padding: 0px !important;
-}
-
 .form-tfs-fieldset {
   .el-radio-button__inner {
     min-width: 85px !important;

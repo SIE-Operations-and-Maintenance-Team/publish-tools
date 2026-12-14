@@ -105,6 +105,11 @@ import {
   getReadAllDlls,
 } from "@/utils/backupAppconfig";
 import { loadPublishSettings, getRetryArgs } from "@/utils/publishSettings";
+import {
+  getWpfArchClientPath,
+  getWpfArchModuleDir,
+  normalizeWpfArch,
+} from "@/utils/wpfClientArch";
 
 const store = useWorkstationStore();
 const projectDb = useProjectDb();
@@ -489,20 +494,40 @@ const toWpfConfigs = async (): Promise<PublishWpfType[] | null> => {
       /* ignore */
     }
   }
-  // 若未配置生成目录，回退为单目录模式（工作台简化）
-  const wpfPublishFiles: WpfPublishDirType[] = [];
-  if (generateDirs.length === 0) {
-    const files = await getPublishFiles(clientPath);
-    if (files === null) return null;
-    wpfPublishFiles.push({ dirName: "App", files });
-  } else {
-    for (const dir of generateDirs) {
-      const cPath = `${removeSlash(clientPath)}/${removeSlash(dir)}`;
-      const files = await getPublishFiles(cPath);
-      if (files === null) return null;
-      wpfPublishFiles.push({ dirName: dir, files });
+
+  // 按架构读取产物文件清单：同一架构的多个条目共用一份，产物目录缺失直接失败
+  const filesByArch = new Map<WpfArchType, WpfPublishDirType[]>();
+  const getArchPublishFiles = async (
+    arch: WpfArchType
+  ): Promise<WpfPublishDirType[] | null> => {
+    const cached = filesByArch.get(arch);
+    if (cached) return cached;
+    const archClientPath = getWpfArchClientPath(clientPath, arch);
+    const archExists = await cmdInvoke("exists", { path: archClientPath });
+    if (archExists.code !== 0) {
+      pushLog(
+        `WpfClient ${arch} 产物目录不存在：${archClientPath}，请先在主页编译该架构`,
+        "log-error"
+      );
+      return null;
     }
-  }
+    const publishFiles: WpfPublishDirType[] = [];
+    // 未配置生成目录时回退为单目录模式（工作台简化）
+    if (generateDirs.length === 0) {
+      const files = await getPublishFiles(archClientPath);
+      if (files === null) return null;
+      publishFiles.push({ dirName: "App", files });
+    } else {
+      for (const dir of generateDirs) {
+        const cPath = `${removeSlash(archClientPath)}/${removeSlash(dir)}`;
+        const files = await getPublishFiles(cPath);
+        if (files === null) return null;
+        publishFiles.push({ dirName: dir, files });
+      }
+    }
+    filesByArch.set(arch, publishFiles);
+    return publishFiles;
+  };
 
   // 服务器：优先 serverArr，否则用 serverIds 合成
   let serverArr: SelectServerType[] | null = null;
@@ -532,6 +557,8 @@ const toWpfConfigs = async (): Promise<PublishWpfType[] | null> => {
       pushLog("WpfClient 无可用服务器", "log-error");
       return null;
     }
+    const x64PublishFiles = await getArchPublishFiles("x64");
+    if (!x64PublishFiles) return null;
     const list: PublishWpfType[] = [];
     for (const sid of ids) {
       const srv = await getServerDetail(sid as number);
@@ -545,8 +572,9 @@ const toWpfConfigs = async (): Promise<PublishWpfType[] | null> => {
         serverPort: srv.port,
         serverAccount: srv.account,
         serverPwd: await aesEncrypt(srv.pwd || ""),
+        arch: "x64",
         publishPath,
-        publishFiles: wpfPublishFiles,
+        publishFiles: x64PublishFiles,
       });
     }
     return list.length ? list : null;
@@ -566,24 +594,39 @@ const toWpfConfigs = async (): Promise<PublishWpfType[] | null> => {
     }
     const detail = await getServerDetail(srv.id as number);
     if (!detail) continue;
-    const publishPath = srv.serverPathArr?.[0]?.value?.[0]?.path;
-    if (!publishPath) {
+    const pathValues = srv.serverPathArr?.[0]?.value ?? [];
+    if (pathValues.length < 1) {
       pushLog(
         `WpfClient 服务器 ${srv.name} 未配置发布路径，跳过`,
         "log-warning"
       );
       continue;
     }
-    out.push({
-      serverName: detail.name,
-      serverOs: detail.os,
-      serverIp: detail.ip,
-      serverPort: detail.port,
-      serverAccount: detail.account,
-      serverPwd: await aesEncrypt(detail.pwd || ""),
-      publishPath: String(publishPath),
-      publishFiles: wpfPublishFiles,
-    });
+    // 一台服务器的每条路径各自一个条目（类型决定本地产物目录）
+    for (const pathVal of pathValues) {
+      const publishPath = pathVal?.path;
+      if (!publishPath) {
+        pushLog(
+          `WpfClient 服务器 ${srv.name} 存在发布路径为空的配置，跳过`,
+          "log-warning"
+        );
+        continue;
+      }
+      const arch = normalizeWpfArch(pathVal?.arch);
+      const publishFiles = await getArchPublishFiles(arch);
+      if (!publishFiles) return null;
+      out.push({
+        serverName: detail.name,
+        serverOs: detail.os,
+        serverIp: detail.ip,
+        serverPort: detail.port,
+        serverAccount: detail.account,
+        serverPwd: await aesEncrypt(detail.pwd || ""),
+        arch,
+        publishPath: String(publishPath),
+        publishFiles,
+      });
+    }
   }
   return out.length ? out : null;
 };
@@ -805,52 +848,60 @@ const executeRemotePublish = async (input: RemotePublishType) => {
     }
     pushLog(`已准备 ${m.key} 发布文件`, "log-info");
   }
-  // WpfClient：按生成目录分别复制
+  // WpfClient：按架构 × 生成目录分别复制（WpfClient / WpfClient-arm64）
   if (input.wpfClient && input.wpfClient.length > 0) {
     const wpfClientPath = (store.draft.appconfigDraft as any)?.configItems
       ?.wpfClient?.clientPath as string | null;
     const generateDirJson = (store.draft.appconfigDraft as any)?.configItems
       ?.wpfClient?.generateDirJson as string | null;
     if (wpfClientPath) {
-      const outWpf = `${removeSlash(mPublishDir)}/WpfClient`;
-      await createDir(outWpf);
-      if (generateDirJson) {
-        try {
-          const dirs: string[] = JSON.parse(generateDirJson);
-          for (const d of dirs) {
-            const src = `${removeSlash(wpfClientPath)}/${removeSlash(d)}`;
-            const dst = `${removeSlash(outWpf)}/${removeSlash(d)}`;
-            await createDir(dst);
-            const r = await cmdInvoke("copy_dll_files", {
-              source: src,
-              destination: dst,
-              delDestination: true,
-            });
-            if (r.code !== 0) {
-              const alt = await cmdInvoke("copy_path", {
+      const wpfArchs: WpfArchType[] = [];
+      for (const wpf of input.wpfClient) {
+        const arch = normalizeWpfArch(wpf.arch);
+        if (!wpfArchs.includes(arch)) wpfArchs.push(arch);
+      }
+      for (const arch of wpfArchs) {
+        const archClientPath = getWpfArchClientPath(wpfClientPath, arch);
+        const outWpf = `${removeSlash(mPublishDir)}/${getWpfArchModuleDir(arch)}`;
+        await createDir(outWpf);
+        if (generateDirJson) {
+          try {
+            const dirs: string[] = JSON.parse(generateDirJson);
+            for (const d of dirs) {
+              const src = `${removeSlash(archClientPath)}/${removeSlash(d)}`;
+              const dst = `${removeSlash(outWpf)}/${removeSlash(d)}`;
+              await createDir(dst);
+              const r = await cmdInvoke("copy_dll_files", {
                 source: src,
                 destination: dst,
-                ...getRetryArgs("copy"),
+                delDestination: true,
               });
-              if (alt.code !== 0) {
-                pushLog(`复制 WpfClient/${d} 失败：${alt.data}`, "log-error");
-                return false;
+              if (r.code !== 0) {
+                const alt = await cmdInvoke("copy_path", {
+                  source: src,
+                  destination: dst,
+                  ...getRetryArgs("copy"),
+                });
+                if (alt.code !== 0) {
+                  pushLog(`复制 WpfClient[${arch}]/${d} 失败：${alt.data}`, "log-error");
+                  return false;
+                }
               }
             }
+          } catch {
+            /* ignore */
           }
-        } catch {
-          /* ignore */
+        } else {
+          const r = await cmdInvoke("copy_dll_files", {
+            source: archClientPath,
+            destination: outWpf,
+            delDestination: true,
+          });
+          if (r.code !== 0)
+            pushLog(`复制 WpfClient[${arch}] 失败：${r.data}`, "log-warning");
         }
-      } else {
-        const r = await cmdInvoke("copy_dll_files", {
-          source: wpfClientPath,
-          destination: outWpf,
-          delDestination: true,
-        });
-        if (r.code !== 0)
-          pushLog(`复制 WpfClient 失败：${r.data}`, "log-warning");
+        pushLog(`已准备 WpfClient[${arch}] 发布文件`, "log-info");
       }
-      pushLog("已准备 WpfClient 发布文件", "log-info");
     }
   }
 
@@ -1017,7 +1068,11 @@ const executeRemotePublish = async (input: RemotePublishType) => {
     return false;
   if (input.wpfClient) {
     for (const wpf of input.wpfClient) {
-      pushLog(`正在发布 WpfClient ${wpf.serverName}...`);
+      // 本地产物目录按架构区分（WpfClient / WpfClient-arm64）
+      const wpfArch = normalizeWpfArch(wpf.arch);
+      const wpfModuleDir = getWpfArchModuleDir(wpfArch);
+      const wpfLabel = `WpfClient[${wpfArch}] ${wpf.serverName}`;
+      pushLog(`正在发布 ${wpfLabel}...`);
       const osName = displayOs(Number(wpf.serverOs));
       const rawPwd = await aesDecrypt(String(wpf.serverPwd || ""));
       const serverAddr = `${wpf.serverIp}:${wpf.serverPort}`;
@@ -1027,26 +1082,26 @@ const executeRemotePublish = async (input: RemotePublishType) => {
         0
       );
       pushLog(
-        `WpfClient ${wpf.serverName} (${osName}) 待部署 ${totalFiles} 个文件到 ${wpf.publishPath}`,
+        `${wpfLabel} (${osName}) 待部署 ${totalFiles} 个文件到 ${wpf.publishPath}`,
         "log-info"
       );
       let wpfOk = true;
       for (const dir of wpf.publishFiles) {
         if (!dir.files || dir.files.length === 0) {
           pushLog(
-            `WpfClient ${wpf.serverName} 目录 ${dir.dirName} 无待发布文件，跳过`,
+            `${wpfLabel} 目录 ${dir.dirName} 无待发布文件，跳过`,
             "log-warning"
           );
           continue;
         }
         pushLog(
-          `WpfClient ${wpf.serverName} 正在部署目录 ${dir.dirName} (${dir.files.length} 个文件)...`
+          `${wpfLabel} 正在部署目录 ${dir.dirName} (${dir.files.length} 个文件)...`
         );
         for (const f of dir.files) {
-          const localPath = `${removeSlash(mPublishDir)}/WpfClient/${
+          const localPath = `${removeSlash(mPublishDir)}/${wpfModuleDir}/${
             dir.dirName
           }/${f}`;
-          const fallbackPath = `${removeSlash(mPublishDir)}/WpfClient/${f}`;
+          const fallbackPath = `${removeSlash(mPublishDir)}/${wpfModuleDir}/${f}`;
           const remotePath = `${removeSlash(wpf.publishPath)}/${
             dir.dirName
           }/${f}`;
@@ -1070,21 +1125,21 @@ const executeRemotePublish = async (input: RemotePublishType) => {
           }
           if (!uploaded) {
             pushLog(
-              `WpfClient ${wpf.serverName} 上传 ${dir.dirName}/${f} 失败：${lastErr}`,
+              `${wpfLabel} 上传 ${dir.dirName}/${f} 失败：${lastErr}`,
               "log-error"
             );
             wpfOk = false;
             break;
           }
           pushLog(
-            `WpfClient ${wpf.serverName} 已部署 ${dir.dirName}/${f}`,
+            `${wpfLabel} 已部署 ${dir.dirName}/${f}`,
             "log-info"
           );
         }
         if (!wpfOk) break;
       }
       if (!wpfOk) return false;
-      pushLog(`WpfClient ${wpf.serverName} 发布完成`, "log-success");
+      pushLog(`${wpfLabel} 发布完成`, "log-success");
     }
   }
 

@@ -237,7 +237,7 @@
       class="form-server-fieldset pr10"
       v-if="props.data.wpfClient && props.data.wpfClient.serverName"
     >
-      <legend class="form-server-legend">{{ wpfClientName }}</legend>
+      <legend class="form-server-legend">{{ wpfClientName }}（{{ props.data.wpfClient.arch || "x64" }}）</legend>
       <div class="card-item-appconfig">
         <table class="table-appconfig" cellpadding="0" cellspacing="0">
           <tr>

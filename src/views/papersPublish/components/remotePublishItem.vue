@@ -239,7 +239,7 @@
         v-for="(wpfClientItem, wpfIndex) in props.data.wpfClient"
         :key="wpfIndex"
       >
-        <legend class="form-server-legend">{{ wpfClientName }}</legend>
+        <legend class="form-server-legend">{{ wpfClientName }}（{{ wpfClientItem.arch || "x64" }}）</legend>
       <div class="card-item-appconfig">
         <table class="table-appconfig" cellpadding="0" cellspacing="0">
           <tr>

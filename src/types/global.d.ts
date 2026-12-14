@@ -108,9 +108,14 @@ declare type SelectOptionType = {
 	label: string | number;
 };
 
+// WpfClient 客户端产物架构
+declare type WpfArchType = "x64" | "arm64";
+
 declare type ServerPublishType = {
 	identity: string | null;
 	path: string | null;
+	// 仅 WpfClient 使用：该条发布路径对应的客户端产物架构；缺省按 x64 处理
+	arch?: WpfArchType | null;
 };
 
 // 声明 server option

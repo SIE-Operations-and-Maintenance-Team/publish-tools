@@ -217,11 +217,14 @@ pub async fn exists(path: &str) -> Result<bool, String> {
     }
 }
 
-/// 判断文件或目录是否存在
+/// 编译项目
 ///
 /// # Arguments
-/// * `path` - 文件目录路径
+/// * `project_file_path` - 项目文件路径
+/// * `msbuild_path` - MSBuild 编译路径
 /// * `is_rebuild` - 是否重新编译
+/// * `build_mode` - 编译模式（Debug/Release）
+/// * `runtime_identifier` - 目标运行时标识（如 win-arm64），空/未传表示不指定架构
 ///
 /// # Returns
 /// * `Ok(true)` 成功
@@ -232,8 +235,15 @@ pub async fn build_project_release(
     msbuild_path: &str,
     is_rebuild: bool,
     build_mode: &str,
+    runtime_identifier: Option<String>,
 ) -> Result<bool, String> {
-    match build_project(project_file_path, msbuild_path, is_rebuild, build_mode) {
+    match build_project(
+        project_file_path,
+        msbuild_path,
+        is_rebuild,
+        build_mode,
+        runtime_identifier.as_deref(),
+    ) {
         Ok(_) => Ok(true),
         Err(e) => Err(e),
     }

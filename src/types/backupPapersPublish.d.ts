@@ -37,6 +37,8 @@ declare type BackupPublishWpfType = {
 	serverPort: number | null;
 	serverAccount: string | null;
 	serverPwd: string | null;
+	// 客户端产物架构；旧备份记录缺该字段时按 x64 处理
+	arch?: WpfArchType;
 	publishPath: string;
 	backupPath: string;
 	publishFiles: WpfPublishDirType[];
