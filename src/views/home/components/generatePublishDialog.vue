@@ -313,6 +313,8 @@ const state = reactive<FormDialogType<RowAppconfigType>>({
     msBuildPath: null,
     dllMode: "全部",
     dllModeValue: null,
+    codeMode: null,
+    codeSourceId: null,
     buildMode: "Debug",
     configItemsJson: "",
     configItems: {

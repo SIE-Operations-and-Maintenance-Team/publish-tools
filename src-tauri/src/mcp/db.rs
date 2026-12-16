@@ -218,7 +218,7 @@ pub fn query_app_configs_for_action(
     conn: &Connection,
     project_id: Option<i64>,
 ) -> Result<Vec<Value>, String> {
-    let base = "SELECT ac.id, ac.project_id, p.name AS project_name, ac.environment, ac.ms_build_path, ac.dll_mode, ac.dll_mode_value, ac.config_items_json, ac.build_mode FROM t_app_config ac LEFT JOIN t_project p ON ac.project_id = p.id";
+    let base = "SELECT ac.id, ac.project_id, p.name AS project_name, ac.environment, ac.ms_build_path, ac.dll_mode, ac.dll_mode_value, ac.code_mode, ac.code_source_id, ac.config_items_json, ac.build_mode FROM t_app_config ac LEFT JOIN t_project p ON ac.project_id = p.id";
     match project_id {
         Some(pid) => {
             let sql = format!("{base} WHERE ac.project_id = ?1 ORDER BY ac.id");

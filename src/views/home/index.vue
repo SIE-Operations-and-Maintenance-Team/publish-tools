@@ -112,6 +112,10 @@
               <div class="card-item-appconfig" v-if="state.publishData.appconfigData.dllMode">
                 <table class="table-appconfig" cellpadding="0" cellspacing="0">
                   <tr>
+                    <th>获取代码</th>
+                    <td colspan="3">{{ showCodeSource() }}</td>
+                  </tr>
+                  <tr>
                     <th>获取dll方式</th>
                     <td colspan="3">{{ showDllMode() }}</td>
                   </tr>
@@ -626,6 +630,7 @@ import {
   onActivated,
   defineAsyncComponent,
   nextTick,
+  watch,
 } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 import _ from "lodash";
@@ -645,6 +650,8 @@ import {
   displayOs,
   formatServiceLog,
   formatSkippedFileLines,
+  saveEnvironmentToStorage,
+  restoreEnvironmentFromStorage,
 } from "@/utils/other";
 import { formatDate } from "@/utils/formatTime";
 import { cmdInvoke } from "@/utils/command";
@@ -926,6 +933,8 @@ const normalizeMcpAppconfig = (row: any): RowAppconfigType | null => {
     msBuildPath: row.ms_build_path || "",
     dllMode: row.dll_mode || "",
     dllModeValue: row.dll_mode_value || "",
+    codeMode: row.code_mode || null,
+    codeSourceId: row.code_source_id ? Number(row.code_source_id) : null,
     buildMode: row.build_mode || "Debug",
     configItemsJson,
     configItems,
@@ -4567,26 +4576,44 @@ const getPublishAppconfigs = async () => {
   }
 };
 
-// 保存环境选择到本地存储
-const saveEnvironmentToStorage = (projectId: number, environment: number) => {
-  try {
-    const storageKey = `project_environment_${projectId}`;
-    localStorage.setItem(storageKey, String(environment));
-  } catch (error) {
-    console.error('保存环境选择失败:', error);
+// 获取代码来源的 TFS/Git 名称（异步按 codeMode + codeSourceId 查询）
+const codeSourceName = ref("");
+const codeSourceResolved = ref(false);
+let codeSourceResolveToken = 0;
+const refreshCodeSourceName = async () => {
+  const token = ++codeSourceResolveToken;
+  const { codeMode, codeSourceId } = state.publishData.appconfigData;
+  if ((codeMode !== "TFS" && codeMode !== "Git") || !codeSourceId) {
+    codeSourceName.value = "";
+    codeSourceResolved.value = true;
+    return;
   }
+  codeSourceResolved.value = false;
+  const id = Number(codeSourceId);
+  let name = "";
+  if (codeMode === "TFS") {
+    const r = await tfsDb.getTfsById(id);
+    name = r.code === 0 ? String(r.data?.data?.tfsName || "") : "";
+  } else {
+    const r = await gitDb.getGitById(id);
+    name = r.code === 0 ? String(r.data?.data?.gitName || "") : "";
+  }
+  if (token !== codeSourceResolveToken) return;
+  codeSourceName.value = name;
+  codeSourceResolved.value = true;
 };
+watch(
+  () => [state.publishData.appconfigData.codeMode, state.publishData.appconfigData.codeSourceId],
+  () => { void refreshCodeSourceName(); },
+  { immediate: true }
+);
 
-// 从本地存储恢复环境选择
-const restoreEnvironmentFromStorage = (projectId: number): number | null => {
-  try {
-    const storageKey = `project_environment_${projectId}`;
-    const savedEnv = localStorage.getItem(storageKey);
-    return savedEnv ? Number(savedEnv) : null;
-  } catch (error) {
-    console.error('恢复环境选择失败:', error);
-    return null;
-  }
+// 显示获取代码来源
+const showCodeSource = () => {
+  const { codeMode, codeSourceId } = state.publishData.appconfigData;
+  if ((codeMode !== "TFS" && codeMode !== "Git") || !codeSourceId) return "未配置";
+  if (!codeSourceResolved.value) return `${codeMode}：读取中…`;
+  return codeSourceName.value ? `${codeMode}：${codeSourceName.value}` : `${codeMode}：未查询到对应配置`;
 };
 
 // 显示dll获取方式

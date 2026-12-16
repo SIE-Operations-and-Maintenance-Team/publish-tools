@@ -25,37 +25,21 @@ export function isPullLatestEnabled(configItems?: ConfigItemsType | null) {
 }
 
 /**
- * 按应用配置的[获取dll方式]获取最新代码
- * 只支持 TFS / Git，其余方式直接跳过
+ * 按应用配置的[获取代码]来源获取最新代码
+ * 只支持 TFS / Git，未配置来源时跳过
  */
 export async function pullLatestCode(
 	appconfigData: RowAppconfigType,
 	options: PullLatestOptions
 ): Promise<DataResultType<PullLatestData>> {
-	const dllMode = appconfigData.dllMode;
-	if (dllMode !== "TFS" && dllMode !== "Git") {
-		options.log("当前发布配置未使用TFS/Git获取dll，无法确定源码仓库，未获取最新代码.", "log-warning");
-		return buildResult(0, "当前配置没有源码管理信息，未获取最新代码", { skipped: true });
-	}
-	if (!appconfigData.dllModeValue) {
-		options.log("当前发布配置缺少TFS/Git信息，未获取最新代码.", "log-warning");
-		return buildResult(0, "当前配置缺少源码管理信息，未获取最新代码", { skipped: true });
+	const codeMode = appconfigData.codeMode;
+	const sourceId = Number(appconfigData.codeSourceId);
+	if ((codeMode !== "TFS" && codeMode !== "Git") || !sourceId) {
+		options.log("当前发布配置未设置[获取代码]来源，请先在应用配置中选择获取代码方式及对应 TFS/Git 条目，未获取最新代码.", "log-warning");
+		return buildResult(0, "当前配置未设置获取代码来源，未获取最新代码", { skipped: true });
 	}
 
-	let selectItem: SelectTfsType | SelectGitType;
-	try {
-		selectItem = JSON.parse(appconfigData.dllModeValue);
-	} catch (error) {
-		options.log(`解析[获取dll方式]配置失败：${JSON.stringify(error)}`, "log-error");
-		return buildResult(1, "解析源码管理配置失败", { skipped: false });
-	}
-	const sourceId = Number(selectItem.id);
-	if (!sourceId) {
-		options.log("当前发布配置未选择具体的TFS/Git条目，未获取最新代码.", "log-warning");
-		return buildResult(0, "未选择源码管理条目，未获取最新代码", { skipped: true });
-	}
-
-	return dllMode === "TFS"
+	return codeMode === "TFS"
 		? await pullTfsLatest(sourceId, options)
 		: await pullGitLatest(sourceId, options);
 }

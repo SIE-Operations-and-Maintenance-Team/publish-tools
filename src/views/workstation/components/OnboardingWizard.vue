@@ -295,7 +295,7 @@ const onEnterWorkstation = () => {
   onboarding.markCompleted();
   ElMessage.success(t("message.onboarding.doneHint"));
   emit("update:modelValue", false);
-  // 切到工作台预览步，提示去预检
+  // 切到工作台最后一步，提示生成发布配置
   workstation.currentStep = 5 as WorkstationStep;
   workstation.persist();
 };
@@ -307,8 +307,8 @@ const onFinish = async () => {
     try {
       const ok = await Promise.resolve(cur.validate());
       if (!ok) return;
-      // 真实闭环校验：canPublish 不满足则不 markCompleted，提示缺失项并阻止关闭
-      if (!workstation.canPublish) {
+      // 真实闭环校验：canGenerate 不满足则不 markCompleted，提示缺失项并阻止关闭
+      if (!workstation.canGenerate) {
         const missing: string[] = [];
         if (!workstation.draft.projectId)
           missing.push(t("message.workstation.missingProject"));
@@ -330,17 +330,12 @@ const onFinish = async () => {
       ElMessage.success(t("message.onboarding.doneHint"));
       workstation.currentStep = 5 as WorkstationStep;
       workstation.persist();
-      ElMessage.info(
-        t("message.workstation.precheckDryRun") +
-          " — " +
-          t("message.workstation.previewTitle")
-      );
       emit("update:modelValue", false);
     } finally {
       finishing.value = false;
     }
   } else {
-    if (!workstation.canPublish) {
+    if (!workstation.canGenerate) {
       ElMessage.warning(t("message.workstation.bottomHint"));
       return;
     }

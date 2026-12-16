@@ -21,7 +21,9 @@ pub fn db_migration() -> Vec<Migration> {
         dll_mode TEXT,
         dll_mode_value TEXT,
         config_items_json TEXT,
-        build_mode TEXT default 'Debug'
+        build_mode TEXT default 'Debug',
+        code_mode TEXT,
+        code_source_id INTEGER
     );";
 
     // 表：服务器

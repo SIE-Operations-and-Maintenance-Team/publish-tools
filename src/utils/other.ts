@@ -288,6 +288,34 @@ export function displayEnvironment(environment: number) {
 };
 
 /**
+ * 保存环境选择到本地存储（按项目维度记忆，供项目发布页与工作台生成共用）
+ * @param projectId 项目ID
+ * @param environment 环境
+ */
+export function saveEnvironmentToStorage(projectId: number, environment: number) {
+	try {
+		localStorage.setItem(`project_environment_${projectId}`, String(environment));
+	} catch (error) {
+		console.error("保存环境选择失败:", error);
+	}
+};
+
+/**
+ * 从本地存储恢复环境选择
+ * @param projectId 项目ID
+ * @returns 环境值，未保存时返回 null
+ */
+export function restoreEnvironmentFromStorage(projectId: number): number | null {
+	try {
+		const savedEnv = localStorage.getItem(`project_environment_${projectId}`);
+		return savedEnv ? Number(savedEnv) : null;
+	} catch (error) {
+		console.error("恢复环境选择失败:", error);
+		return null;
+	}
+};
+
+/**
  * 显示应用类型
  * @param appType 应用类型
  * @returns 应用类型名称

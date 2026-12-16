@@ -44,6 +44,32 @@
               </el-select>
             </el-form-item>
           </el-col>
+          <el-col :span="24">
+            <el-row :gutter="10">
+              <el-col :span="9" class="mb15">
+                <el-form-item label-width="100" label="获取代码" prop="codeMode">
+                  <el-select v-model="state.ruleForm.codeMode" placeholder="请选择获取代码方式" @change="onCodeModeChange">
+                    <el-option label="TFS" value="TFS" />
+                    <el-option label="Git" value="Git" />
+                  </el-select>
+                </el-form-item>
+              </el-col>
+              <el-col :span="15" class="mb15" v-if="state.ruleForm.codeMode === 'TFS'">
+                <el-form-item label-width="0" prop="codeSourceId">
+                  <el-select filterable placeholder="请选择TFS" size="default" v-model="state.ruleForm.codeSourceId">
+                    <el-option v-for="tfs in tfsList" :key="tfs.id" :label="tfs.tfsName" :value="tfs.id" />
+                  </el-select>
+                </el-form-item>
+              </el-col>
+              <el-col :span="15" class="mb15" v-else-if="state.ruleForm.codeMode === 'Git'">
+                <el-form-item label-width="0" prop="codeSourceId">
+                  <el-select filterable placeholder="请选择Git" size="default" v-model="state.ruleForm.codeSourceId">
+                    <el-option v-for="git in gitList" :key="git.id" :label="git.gitName" :value="git.id" />
+                  </el-select>
+                </el-form-item>
+              </el-col>
+            </el-row>
+          </el-col>
           <el-col :span="9" class="mb15">
             <el-form-item label-width="100" label="获取dll方式" prop="dllMode">
               <el-select v-model="state.ruleForm.dllMode" placeholder="请选择dll获取方式" @change="onDllModeChange">
@@ -522,6 +548,19 @@
                 <el-switch v-model="state.ruleForm.configItems.isBackup" :active-value="1" :inactive-value="0"
                   inline-prompt active-text="开启" inactive-text="关闭" size="default" />
               </el-form-item>
+              <el-form-item label="拉取最新代码" prop="isPullLatest" label-width="auto">
+                <el-tooltip content="开启后，[一键发布]会在编译前获取TFS/Git最新代码" placement="bottom" effect="light">
+                  <el-switch v-model="state.ruleForm.configItems.isPullLatest" :active-value="1" :inactive-value="0"
+                    inline-prompt active-text="开启" inactive-text="关闭" size="default" />
+                </el-tooltip>
+              </el-form-item>
+              <el-form-item label="发布前预检" prop="isPreflight" label-width="auto">
+                <el-tooltip content="开启后，[一键发布]/[手动发布]会先做一次预检（配置完整性、MSBuild 路径、服务器连通性）；有错误则阻断发布"
+                  placement="bottom" effect="light">
+                  <el-switch v-model="state.ruleForm.configItems.isPreflight" :active-value="1" :inactive-value="0"
+                    inline-prompt active-text="开启" inactive-text="关闭" size="default" />
+                </el-tooltip>
+              </el-form-item>
             </div>
           </el-col>
           <el-col :span="24" class="mt15 mb15">
@@ -624,6 +663,8 @@ const state = reactive<FormDialogType<RowAppconfigType>>({
     msBuildPath: null,
     dllMode: "全部",
     dllModeValue: null,
+    codeMode: null,
+    codeSourceId: null,
     buildMode: "Debug",
     configItemsJson: "",
     configItems: {
@@ -665,6 +706,8 @@ const state = reactive<FormDialogType<RowAppconfigType>>({
       isRebuild: 1,
       isBackup: 0,
       isNewVersion: false,
+      isPullLatest: 1,
+      isPreflight: 1,
     },
   },
   dialog: {
@@ -806,6 +849,11 @@ const onIsNewVersionChange = async (val: boolean) => {
       generateDirs.value
     );
   }
+};
+
+// 获取代码方式切换：清空来源条目，避免 TFS/Git 主键混用
+const onCodeModeChange = () => {
+  state.ruleForm.codeSourceId = null;
 };
 
 // 获取dll方式切换
@@ -1303,6 +1351,8 @@ const onSelectGitModelChange = (val: "日期" | "commit") => {
 // 表单验证规则
 const formRules = reactive<FormRules>({
   projectId: [{ required: true, message: "请选择项目管理！", trigger: "change" }],
+  codeMode: [{ required: true, message: "请选择获取代码方式！", trigger: "change" }],
+  codeSourceId: [{ required: true, message: "请选择获取代码来源！", trigger: "change" }],
   dllMode: [{ required: true, message: "请选择获取dll方式！", trigger: "change" }],
   dllModeValue: [
     {
@@ -1341,6 +1391,8 @@ const formReset = () => {
   state.ruleForm = getDefaultSubObject(state.ruleForm);
   state.ruleForm.configItems.wpfClient.isCompress = null;
   state.ruleForm.dllMode = "全部";
+  state.ruleForm.codeMode = null;
+  state.ruleForm.codeSourceId = null;
   state.ruleForm.buildMode = "Debug";
   if (state.ruleForm.projectId == 0) state.ruleForm.projectId = null;
   if (state.ruleForm.environment == 0) state.ruleForm.environment = 1;
@@ -1360,6 +1412,8 @@ const formReset = () => {
   state.ruleForm.configItems.spcMonitor.serverIds = [];
   state.ruleForm.configItems.spcMonitor.serverArr = [];
   state.ruleForm.configItems.isRebuild = 1;
+  state.ruleForm.configItems.isPullLatest = 1;
+  state.ruleForm.configItems.isPreflight = 1;
   selectTfsItem.value = {
     id: null,
     tfsName: null,
@@ -1383,6 +1437,21 @@ const fillFormFromRow = (row: RowAppconfigType | any) => {
   // 以初始结构为底 merge：旧行缺新增字段时补默认值，避免模板取值出错
   state.ruleForm = _.merge(_.cloneDeep(pristineRuleForm), row);
   normalizeWpfClientServer(state.ruleForm.configItems.wpfClient);
+  // 获取代码来源：存量缺失/脏值按未配置处理
+  if (state.ruleForm.codeMode !== "TFS" && state.ruleForm.codeMode !== "Git") {
+    state.ruleForm.codeMode = null;
+    state.ruleForm.codeSourceId = null;
+  } else {
+    state.ruleForm.codeSourceId = state.ruleForm.codeSourceId ? Number(state.ruleForm.codeSourceId) : null;
+  }
+  // 存量配置没有[拉取最新代码]开关时按开启处理
+  if (state.ruleForm.configItems.isPullLatest === null || state.ruleForm.configItems.isPullLatest === undefined) {
+    state.ruleForm.configItems.isPullLatest = 1;
+  }
+  // 存量配置没有[发布前预检]开关时按开启处理
+  if (state.ruleForm.configItems.isPreflight === null || state.ruleForm.configItems.isPreflight === undefined) {
+    state.ruleForm.configItems.isPreflight = 1;
+  }
   generateDirs.value = [];
   if (state.ruleForm.configItems.wpfClient.generateDirJson) {
     try {
@@ -1608,6 +1677,8 @@ const syncValidatedDraft = () => {
     msBuildPath: state.ruleForm.msBuildPath,
     dllMode: state.ruleForm.dllMode,
     dllModeValue: state.ruleForm.dllModeValue,
+    codeMode: state.ruleForm.codeMode,
+    codeSourceId: state.ruleForm.codeSourceId,
     buildMode: state.ruleForm.buildMode,
     configItemsJson: state.ruleForm.configItemsJson,
     configItems: JSON.parse(JSON.stringify(state.ruleForm.configItems)),
@@ -1715,6 +1786,8 @@ const syncFromWorkstation = async () => {
       if (acDraft.buildMode) state.ruleForm.buildMode = acDraft.buildMode;
       if (acDraft.dllMode) state.ruleForm.dllMode = acDraft.dllMode;
       if (acDraft.dllModeValue !== undefined) state.ruleForm.dllModeValue = acDraft.dllModeValue;
+      if (acDraft.codeMode !== undefined) state.ruleForm.codeMode = acDraft.codeMode;
+      if (acDraft.codeSourceId !== undefined) state.ruleForm.codeSourceId = acDraft.codeSourceId;
       if (acDraft.msBuildPath !== undefined) state.ruleForm.msBuildPath = acDraft.msBuildPath;
       if (acDraft.configItems) {
         Object.assign(state.ruleForm.configItems, JSON.parse(JSON.stringify(acDraft.configItems)));

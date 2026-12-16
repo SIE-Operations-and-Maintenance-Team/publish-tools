@@ -23,7 +23,7 @@ export const useWorkstationStore = defineStore('workstation', {
       if (s.currentStep === 4) return true; // 应用配置由 StepAppconfig.validate() 负责校验与落库，允许点击“下一步”进入校验
       return true;
     },
-    canPublish: (s) => {
+    canGenerate: (s) => {
       // 代码源仅当 appconfig 的 dllMode 为 TFS/Git 时才必需，否则可跳过
       const ac: any = s.draft.appconfigDraft;
       const needSource = ac?.dllMode === 'TFS' || ac?.dllMode === 'Git';

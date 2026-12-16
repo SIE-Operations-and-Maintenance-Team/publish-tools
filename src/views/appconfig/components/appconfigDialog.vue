@@ -41,6 +41,32 @@
               </el-select>
             </el-form-item>
           </el-col>
+          <el-col :span="24">
+            <el-row :gutter="10">
+              <el-col :span="9" class="mb15">
+                <el-form-item label-width="100" label="获取代码" prop="codeMode">
+                  <el-select v-model="state.ruleForm.codeMode" placeholder="请选择获取代码方式" @change="onCodeModeChange">
+                    <el-option label="TFS" value="TFS" />
+                    <el-option label="Git" value="Git" />
+                  </el-select>
+                </el-form-item>
+              </el-col>
+              <el-col :span="15" class="mb15" v-if="state.ruleForm.codeMode === 'TFS'">
+                <el-form-item label-width="0" prop="codeSourceId">
+                  <el-select filterable placeholder="请选择TFS" size="default" v-model="state.ruleForm.codeSourceId">
+                    <el-option v-for="tfs in tfsList" :key="tfs.id" :label="tfs.tfsName" :value="tfs.id" />
+                  </el-select>
+                </el-form-item>
+              </el-col>
+              <el-col :span="15" class="mb15" v-else-if="state.ruleForm.codeMode === 'Git'">
+                <el-form-item label-width="0" prop="codeSourceId">
+                  <el-select filterable placeholder="请选择Git" size="default" v-model="state.ruleForm.codeSourceId">
+                    <el-option v-for="git in gitList" :key="git.id" :label="git.gitName" :value="git.id" />
+                  </el-select>
+                </el-form-item>
+              </el-col>
+            </el-row>
+          </el-col>
           <el-col :span="9" class="mb15">
             <el-form-item label-width="100" label="获取dll方式" prop="dllMode">
               <el-select v-model="state.ruleForm.dllMode" placeholder="请选择dll获取方式" @change="onDllModeChange">
@@ -639,6 +665,8 @@ const state = reactive<FormDialogType<RowAppconfigType>>({
     msBuildPath: null,
     dllMode: "全部",
     dllModeValue: null,
+    codeMode: null,
+    codeSourceId: null,
     buildMode: "Debug",
     configItemsJson: "",
     configItems: {
@@ -814,6 +842,11 @@ const onIsNewVersionChange = async (val: boolean) => {
       generateDirs.value
     );
   }
+};
+
+// 获取代码方式切换：清空来源条目，避免 TFS/Git 主键混用
+const onCodeModeChange = () => {
+  state.ruleForm.codeSourceId = null;
 };
 
 // 获取dll方式切换
@@ -1049,6 +1082,13 @@ const applyAppconfigRow = (row: RowAppconfigType) => {
   state.dialog.editId = row?.id;
   Object.assign(state.ruleForm, row);
   normalizeWpfClientServer(state.ruleForm.configItems.wpfClient);
+  // 获取代码来源：存量缺失/脏值按未配置处理
+  if (state.ruleForm.codeMode !== "TFS" && state.ruleForm.codeMode !== "Git") {
+    state.ruleForm.codeMode = null;
+    state.ruleForm.codeSourceId = null;
+  } else {
+    state.ruleForm.codeSourceId = state.ruleForm.codeSourceId ? Number(state.ruleForm.codeSourceId) : null;
+  }
   // 存量配置没有[拉取最新代码]开关时按开启处理
   if (state.ruleForm.configItems.isPullLatest === null || state.ruleForm.configItems.isPullLatest === undefined) {
     state.ruleForm.configItems.isPullLatest = 1;
@@ -1368,6 +1408,8 @@ const onSelectGitModelChange = (val: "日期" | "commit") => {
 // 表单验证规则
 const formRules = reactive<FormRules>({
   projectId: [{ required: true, message: "请选择项目管理！", trigger: "change" }],
+  codeMode: [{ required: true, message: "请选择获取代码方式！", trigger: "change" }],
+  codeSourceId: [{ required: true, message: "请选择获取代码来源！", trigger: "change" }],
   dllMode: [{ required: true, message: "请选择获取dll方式！", trigger: "change" }],
   dllModeValue: [
     {
@@ -1419,6 +1461,8 @@ const formReset = () => {
   state.ruleForm = getDefaultSubObject(state.ruleForm);
   state.ruleForm.configItems.wpfClient.isCompress = null;
   state.ruleForm.dllMode = "全部";
+  state.ruleForm.codeMode = null;
+  state.ruleForm.codeSourceId = null;
   state.ruleForm.buildMode = "Debug";
   if (state.ruleForm.projectId == 0) state.ruleForm.projectId = null;
   if (state.ruleForm.environment == 0) state.ruleForm.environment = 1;

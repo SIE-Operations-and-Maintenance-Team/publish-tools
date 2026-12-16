@@ -130,7 +130,7 @@ impl McpHandler {
 
     /// 获取最新代码
     #[tool(
-        description = "获取最新代码（提交到发布队列）：按应用配置的获取dll方式，对 TFS 本地根目录执行 tf get、对 Git 仓库执行 git pull。立即返回 job_id，用 publish_status 查询结果"
+        description = "获取最新代码（提交到发布队列）：按应用配置的[获取代码]来源（TFS/Git），对 TFS 本地根目录执行 tf get、对 Git 仓库执行 git pull。立即返回 job_id，用 publish_status 查询结果"
     )]
     async fn pull_latest_code(
         &self,

@@ -76,6 +76,10 @@ declare type RowAppconfigType = {
 	msBuildPath: string | null;
 	dllMode: string | null;
 	dllModeValue: string | null;
+	// 获取代码来源：TFS / Git（存量配置为空，需显式配置）
+	codeMode: string | null;
+	// 获取代码来源条目 ID（t_team_foundation_server.id / t_git.id）
+	codeSourceId: number | null;
 	buildMode: string | null;
 	configItemsJson: string;
 	configItems: ConfigItemsType;

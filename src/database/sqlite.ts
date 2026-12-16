@@ -32,7 +32,9 @@ async function ensureSchema(database: Database) {
         dll_mode TEXT,
         dll_mode_value TEXT,
         config_items_json TEXT,
-        build_mode TEXT default 'Debug'
+        build_mode TEXT default 'Debug',
+        code_mode TEXT,
+        code_source_id INTEGER
     )`);
 
     await database.execute(`CREATE TABLE IF NOT EXISTS t_server (
@@ -171,6 +173,13 @@ async function ensureSchema(database: Database) {
     const hasBuildMode = columns.some((column) => column.name === "build_mode");
     if (!hasBuildMode) {
         await database.execute("ALTER TABLE t_app_config ADD COLUMN build_mode TEXT DEFAULT 'Debug'");
+    }
+    // 获取代码来源（TFS/Git + 条目 id），存量配置为空，需显式配置
+    if (!columns.some((column) => column.name === "code_mode")) {
+        await database.execute("ALTER TABLE t_app_config ADD COLUMN code_mode TEXT");
+    }
+    if (!columns.some((column) => column.name === "code_source_id")) {
+        await database.execute("ALTER TABLE t_app_config ADD COLUMN code_source_id INTEGER");
     }
 
     // t_server 加 SSH MCP 同步来源键（项目/环境/主机），有值 = 已纳管由远端管理，NULL = 本地自建

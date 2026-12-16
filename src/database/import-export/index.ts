@@ -58,7 +58,7 @@ export function useImportExportDb() {
           const appconfigRows = await (
             await db()
           ).select<RowAppconfigType[]>(
-            "SELECT id, project_id projectId, environment, ms_build_path msBuildPath, dll_mode dllMode, dll_mode_value dllModeValue, build_mode buildMode, config_items_json configItemsJson FROM t_app_config WHERE id = $1",
+            "SELECT id, project_id projectId, environment, ms_build_path msBuildPath, dll_mode dllMode, dll_mode_value dllModeValue, code_mode codeMode, code_source_id codeSourceId, build_mode buildMode, config_items_json configItemsJson FROM t_app_config WHERE id = $1",
             [id]
           );
           if (!appconfigRows || appconfigRows.length === 0) {
@@ -158,6 +158,75 @@ export function useImportExportDb() {
             }
           }
 
+          // 2.6 解析获取代码来源：TFS/Git 记录随导出（去重）；悬空/无效引用清空
+          let codeMode: string | null = ac.codeMode || null;
+          const rawCodeSourceId = ac.codeSourceId == null ? null : Number(ac.codeSourceId);
+          let codeSourceId: number | null =
+            rawCodeSourceId != null && rawCodeSourceId > 0 ? rawCodeSourceId : null;
+          const clearCodeSource = (reason: string) => {
+            console.warn(
+              `[import-export] appconfig ${id} 的获取代码来源无效（codeMode=${ac.codeMode}, codeSourceId=${ac.codeSourceId}）：${reason}，已清空`
+            );
+            codeMode = null;
+            codeSourceId = null;
+          };
+          if (!codeMode) {
+            codeSourceId = null;
+          } else if (codeMode === "TFS") {
+            const tfsId = codeSourceId;
+            if (!tfsId) {
+              clearCodeSource("缺少条目 id");
+            } else if (!tfsConfigs.some((x) => x.oldTfsId === tfsId)) {
+              const tfsRows = await (
+                await db()
+              ).select<RowTfsType[]>(
+                "SELECT id, tfs_name tfsName, tfs_server_url tfsServerUrl, tfs_source_path tfsSourcePath, tfs_local_path tfsLocalPath, tfvc_path tfvcPath, remark FROM t_team_foundation_server WHERE id = $1",
+                [tfsId]
+              );
+              if (tfsRows && tfsRows.length > 0) {
+                const tfs = tfsRows[0];
+                tfsConfigs.push({
+                  oldTfsId: tfs.id ?? 0,
+                  tfsName: tfs.tfsName,
+                  tfsServerUrl: tfs.tfsServerUrl,
+                  tfsSourcePath: tfs.tfsSourcePath,
+                  tfsLocalPath: tfs.tfsLocalPath,
+                  tfvcPath: tfs.tfvcPath,
+                  remark: tfs.remark,
+                });
+              } else {
+                clearCodeSource("引用的 TFS 配置不存在");
+              }
+            }
+          } else if (codeMode === "Git") {
+            const gitId = codeSourceId;
+            if (!gitId) {
+              clearCodeSource("缺少条目 id");
+            } else if (!gitConfigs.some((x) => x.oldGitId === gitId)) {
+              const gitRows = await (
+                await db()
+              ).select<RowGitType[]>(
+                "SELECT id, git_name gitName, git_repository gitRepository, git_path gitPath, branch_name branchName, remark FROM t_git WHERE id = $1",
+                [gitId]
+              );
+              if (gitRows && gitRows.length > 0) {
+                const git = gitRows[0];
+                gitConfigs.push({
+                  oldGitId: git.id ?? 0,
+                  gitName: git.gitName,
+                  gitRepository: git.gitRepository,
+                  gitPath: git.gitPath,
+                  branchName: git.branchName,
+                  remark: git.remark,
+                });
+              } else {
+                clearCodeSource("引用的 Git 配置不存在");
+              }
+            }
+          } else {
+            clearCodeSource("不支持的来源类型");
+          }
+
           // 4. 查询 servers
           const servers: ExportServer[] = [];
           for (const sid of serverIds) {
@@ -199,6 +268,8 @@ export function useImportExportDb() {
               msBuildPath: ac.msBuildPath,
               dllMode,
               dllModeValue,
+              codeMode,
+              codeSourceId,
               buildMode: ac.buildMode ?? "Debug",
               configItemsJson: ac.configItemsJson ?? "{}",
             },
@@ -345,8 +416,34 @@ export function useImportExportDb() {
               );
             }
           }
+          // 获取代码来源 id 重映射（旧导出文件无该字段，按未配置处理）
+          let codeMode: string | null = item.appconfig.codeMode ?? null;
+          const rawCodeSourceId =
+            item.appconfig.codeSourceId == null ? null : Number(item.appconfig.codeSourceId);
+          let codeSourceId: number | null =
+            rawCodeSourceId != null && rawCodeSourceId > 0 ? rawCodeSourceId : null;
+          if (!codeMode) {
+            codeSourceId = null;
+          } else if (codeMode === "TFS" || codeMode === "Git") {
+            const idMap = codeMode === "TFS" ? tfsIdMap : gitIdMap;
+            if (codeSourceId != null && idMap[codeSourceId]) {
+              codeSourceId = idMap[codeSourceId];
+            } else {
+              console.warn(
+                `[import-export] item ${i} 的获取代码来源 id=${codeSourceId ?? "空"} 未在导出文件中找到，已清空`
+              );
+              codeMode = null;
+              codeSourceId = null;
+            }
+          } else {
+            console.warn(
+              `[import-export] item ${i} 的获取代码来源类型无效（codeMode=${codeMode}），已清空`
+            );
+            codeMode = null;
+            codeSourceId = null;
+          }
           const insertAppconfigResult = await database.execute(
-            "INSERT INTO t_app_config (project_id, environment, ms_build_path, dll_mode, dll_mode_value, build_mode, config_items_json) VALUES($1, $2, $3, $4, $5, $6, $7) RETURNING id;",
+            "INSERT INTO t_app_config (project_id, environment, ms_build_path, dll_mode, dll_mode_value, build_mode, config_items_json, code_mode, code_source_id) VALUES($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id;",
             [
               newProjectId,
               item.appconfig.environment,
@@ -355,6 +452,8 @@ export function useImportExportDb() {
               dllModeValue,
               item.appconfig.buildMode || "Debug",
               item.appconfig.configItemsJson,
+              codeMode,
+              codeSourceId,
             ]
           );
           const newAppconfigId = insertAppconfigResult.lastInsertId ?? 0;

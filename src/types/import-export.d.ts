@@ -31,6 +31,9 @@ declare type ExportAppconfig = {
 	msBuildPath: string | null;
 	dllMode: string | null;
 	dllModeValue: string | null;
+	// 获取代码来源（旧导出文件无该字段，导入时按未配置处理）
+	codeMode?: string | null;
+	codeSourceId?: number | null;
 	buildMode: string | null;
 	configItemsJson: string;
 };
